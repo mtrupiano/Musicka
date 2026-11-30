@@ -29,6 +29,14 @@ Media3 can't read AIFF files, so Musicka includes its own AIFF/AIFF-C reader (`p
 - **Play queue:** play next, add to queue, reorder and remove. The queue and playback position survive app restarts.
 - A media notification, lock-screen controls and Bluetooth/headset buttons, through a Media3 `MediaSessionService`.
 
+### Security
+- **Share passwords** are encrypted with an AES-256-GCM key held in the Android Keystore. The key can't be exported or backed up.
+- **Network trust.** A share's credentials are only sent on the network it was added on: the Wi-Fi network name when Android reveals it, otherwise a fingerprint of the gateway, subnets and DNS domains. They're never sent over cellular. Without this, a machine on public Wi-Fi could pose as `nas.local` and capture the password hash. Use **Trust current network** in Sources to move a share to another network.
+- **No lockouts.** After a server rejects a login, Musicka stops trying with those credentials until you test or re-add the share, so a changed password can't lock your account.
+- **Only library tracks can be played.** The media session is exported for Bluetooth, the lock screen and Android Auto, but it only queues tracks by library ID. Other apps can't make Musicka open arbitrary files, content URIs or network hosts.
+- **Defensive scanning.** Hostile files and servers can't crash a scan: AIFF chunk sizes and sample rates are bounds-checked, and folder walks skip directory symlinks and junctions, track visited folders and cap depth.
+- **Backups.** The library database (share hosts, usernames, encrypted passwords) is excluded from cloud backup and device transfer. After a restore, you rescan and re-add shares; playlists are not backed up.
+
 ## Architecture
 
 Single-module app, Kotlin + Jetpack Compose (Material 3), manual dependency injection (`AppContainer`).
@@ -74,11 +82,12 @@ Requirements: Android Studio with Android SDK 37 installed, JDK 17+ (Gradle uses
 ## Usage
 
 1. On first launch, grant the music and notification permissions. Your device library is added and scanned automatically.
-2. Open **Sources** → **Add source** to add a folder or a **Network share (SMB)**. For a share, enter the server, the share name, an optional folder inside it, and credentials (leave the username blank for guest). **Test connection** checks it before you save.
+2. Open **Sources** → **Add source** to add a folder or a **Network share (SMB)**. For a share, enter the server, the share name, an optional folder inside it, and credentials (leave the username blank for guest). **Test connection** checks it before you save. For shares with a password, Musicka asks for location access: Android only reveals the Wi-Fi network name with it, and that name is what the share is tied to. Location itself is never used.
 3. Change audio options in **Settings**: bit-perfect USB, high-resolution float output, and FFmpeg-first decoding.
 
 ## Status / known limitations
 - Bit-perfect USB output hasn't been tested with a real DAC yet.
-- SMB has been tested against a Python (impacket) SMB server, not yet against real NAS or Samba setups. Shares can't be discovered automatically; you enter the server and share name by hand.
+- SMB has been tested against a Python (impacket) SMB server, not yet against real NAS or Samba setups.
+- SMB traffic isn't signed or encrypted yet (SMB3 encryption is planned). Shares can't be discovered automatically; you enter the server and share name by hand.
 - APE, WavPack, DSD and WMA need extra container support. They're planned.
 - The bundled FFmpeg build has no Opus or Vorbis decoders, so those formats use the phone's own decoders.

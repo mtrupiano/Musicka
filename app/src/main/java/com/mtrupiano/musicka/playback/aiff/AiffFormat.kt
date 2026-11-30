@@ -18,15 +18,21 @@ data class AiffFormat(
     val durationUs: Long get() = if (sampleRate > 0) sampleFrames * 1_000_000L / sampleRate else 0
 
     val isSupported: Boolean
-        get() = channels in 1..8 && sampleRate > 0 && when {
+        get() = channels in 1..8 && sampleRate in 1..MAX_SAMPLE_RATE && when {
             isFloat -> true
-            compression == "NONE" || compression == "sowt" || compression == "twos" -> bytesPerSample in 1..4
+            compression == "NONE" || compression == "sowt" || compression == "twos" -> bitsPerSample in 1..32
             else -> false
         }
 
     companion object {
+        const val MAX_SAMPLE_RATE = 768_000
+        const val MIN_COMM_SIZE = 18L
+        /** AIFF-C adds a compression ID and a Pascal-string name (max 255 chars). */
+        const val MAX_COMM_SIZE = 300L
+
         /** Parses a COMM chunk body. [isAifc] adds the compression-type field. */
         fun parse(body: ByteArray, isAifc: Boolean): AiffFormat {
+            require(body.size >= MIN_COMM_SIZE) { "COMM chunk too short: ${body.size}" }
             fun u16(i: Int) = ((body[i].toInt() and 0xFF) shl 8) or (body[i + 1].toInt() and 0xFF)
             fun u32(i: Int) = (u16(i).toLong() shl 16) or u16(i + 2).toLong()
             val compression = if (isAifc && body.size >= 22) String(body, 18, 4, Charsets.US_ASCII) else "NONE"
@@ -34,7 +40,7 @@ data class AiffFormat(
                 channels = u16(0),
                 sampleFrames = u32(2),
                 bitsPerSample = u16(6),
-                sampleRate = extended80ToDouble(body, 8).toInt(),
+                sampleRate = extended80ToDouble(body, 8).coerceIn(0.0, Int.MAX_VALUE.toDouble()).toInt(),
                 compression = compression,
             )
         }

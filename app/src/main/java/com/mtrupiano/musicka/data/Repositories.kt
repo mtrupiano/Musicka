@@ -84,6 +84,7 @@ class SourceRepository(
     private val context: Context,
     private val db: MusickaDatabase,
     private val smb: SmbConnectionManager,
+    private val network: NetworkIdentity,
 ) {
     private val dao = db.sourceDao()
 
@@ -105,7 +106,10 @@ class SourceRepository(
         smb.test(location, creds)
     }
 
+    /** Adds a share, trusting the network the device is on right now for its credentials. */
     suspend fun addSmb(name: String, location: SmbLocation, creds: SmbCredentials): Long = withContext(Dispatchers.IO) {
+        val current = if (creds.requiresTrustedNetwork) network.refreshAndGet() else null
+        smb.clearAuthFailures(location)
         dao.insert(
             SourceEntity(
                 type = SourceType.SMB,
@@ -114,8 +118,20 @@ class SourceRepository(
                 username = creds.username?.ifBlank { null },
                 domain = creds.domain?.ifBlank { null },
                 encryptedPassword = creds.password?.takeIf { it.isNotEmpty() }?.let(CredentialCipher::encrypt),
+                trustedNetwork = current?.id,
+                trustedNetworkLabel = current?.label,
             )
         )
+    }
+
+    /** Re-binds an SMB source to the current network. Returns the network's label, or null if not on Wi-Fi/Ethernet. */
+    suspend fun trustCurrentNetwork(source: SourceEntity): String? = withContext(Dispatchers.IO) {
+        val current = network.refreshAndGet() ?: return@withContext null
+        dao.update(source.copy(trustedNetwork = current.id, trustedNetworkLabel = current.label))
+        val location = SmbLocation.parse(source.uri)
+        smb.invalidate(location)
+        smb.clearAuthFailures(location)
+        current.label
     }
 
     suspend fun setEnabled(source: SourceEntity, enabled: Boolean) = dao.update(source.copy(enabled = enabled))
@@ -126,7 +142,11 @@ class SourceRepository(
                 context.contentResolver.releasePersistableUriPermission(Uri.parse(source.uri), Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
         }
-        if (source.type == SourceType.SMB) smb.invalidate(SmbLocation.parse(source.uri))
+        if (source.type == SourceType.SMB) {
+            val location = SmbLocation.parse(source.uri)
+            smb.invalidate(location)
+            smb.clearAuthFailures(location)
+        }
         dao.delete(source)
     }
 
@@ -135,10 +155,14 @@ class SourceRepository(
         dao.getSmbSources()
             .firstOrNull { runCatching { SmbLocation.parse(it.uri).sameShareAs(location) }.getOrDefault(false) }
             ?.let { s ->
+                val password = s.encryptedPassword?.let { runCatching { CredentialCipher.decrypt(it) }.getOrNull() }
                 SmbCredentials(
                     username = s.username,
-                    password = s.encryptedPassword?.let { runCatching { CredentialCipher.decrypt(it) }.getOrNull() },
+                    password = password,
                     domain = s.domain,
+                    // Never fall back to an empty password: that's a guaranteed failed login.
+                    passwordUnavailable = s.encryptedPassword != null && password == null,
+                    trustedNetwork = s.trustedNetwork,
                 )
             }
     }

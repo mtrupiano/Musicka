@@ -57,4 +57,11 @@ data class SmbCredentials(
     val username: String?,
     val password: String?,
     val domain: String?,
-)
+    /** A password is saved but couldn't be decrypted (e.g. restored from a backup without the Keystore key). */
+    val passwordUnavailable: Boolean = false,
+    /** Network ID (see [com.mtrupiano.musicka.data.NetworkIdentity]) this share's credentials may be sent on. */
+    val trustedNetwork: String? = null,
+) {
+    /** Guest access has no secret to leak, so it isn't tied to a network. */
+    val requiresTrustedNetwork: Boolean get() = !username.isNullOrBlank()
+}

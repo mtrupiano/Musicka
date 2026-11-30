@@ -79,6 +79,9 @@ internal fun buildTrack(source: SourceEntity, c: Candidate, tags: Tags, artworkU
 }
 
 const val UNKNOWN_ARTIST = "Unknown artist"
+
+/** Deeper than any sane music library; stops runaway recursion through directory loops. */
+private const val MAX_SCAN_DEPTH = 32
 const val UNKNOWN_ALBUM = "Unknown album"
 
 // ---------------------------------------------------------------------------------------------
@@ -185,11 +188,16 @@ class SafScanner(private val context: Context) : SourceScanner {
         val tree = Uri.parse(source.uri)
         val rootId = DocumentsContract.getTreeDocumentId(tree)
         val out = ArrayList<Candidate>()
-        walk(tree, rootId, source.name, out, onProgress)
+        walk(tree, rootId, source.name, out, onProgress, depth = 0, visited = HashSet())
         return out
     }
 
-    private fun walk(tree: Uri, docId: String, folder: String, out: MutableList<Candidate>, onProgress: (Int) -> Unit) {
+    private fun walk(
+        tree: Uri, docId: String, folder: String, out: MutableList<Candidate>, onProgress: (Int) -> Unit,
+        depth: Int, visited: MutableSet<String>,
+    ) {
+        // Document IDs are unique per document, so a provider exposing a cycle is caught here.
+        if (depth > MAX_SCAN_DEPTH || !visited.add(docId)) return
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId)
         val projection = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -210,7 +218,7 @@ class SafScanner(private val context: Context) : SourceScanner {
         for (e in entries) {
             if (e.name.startsWith('.')) continue
             if (e.mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                walk(tree, e.id, "$folder/${e.name}", out, onProgress)
+                walk(tree, e.id, "$folder/${e.name}", out, onProgress, depth + 1, visited)
             } else if (AudioFormats.isPlayable(e.name)) {
                 out += Candidate(
                     uri = DocumentsContract.buildDocumentUriUsingTree(tree, e.id).toString(),
@@ -245,11 +253,20 @@ class SmbScanner(private val manager: SmbConnectionManager) : SourceScanner {
     override suspend fun list(source: SourceEntity, onProgress: (Int) -> Unit): List<Candidate> {
         val root = SmbLocation.parse(source.uri)
         val out = ArrayList<Candidate>()
-        walk(root, source.name, out, onProgress)
+        walk(root, source.name, out, onProgress, depth = 0, visited = HashSet())
         return out
     }
 
-    private fun walk(dir: SmbLocation, folder: String, out: MutableList<Candidate>, onProgress: (Int) -> Unit) {
+    /**
+     * Servers can expose directory loops (a symlink or junction pointing at a parent). Directory reparse
+     * points are skipped, directories already seen (by server file ID) aren't re-entered, and depth is
+     * capped as a backstop for servers that present followed symlinks as plain directories with new IDs.
+     */
+    private fun walk(
+        dir: SmbLocation, folder: String, out: MutableList<Candidate>, onProgress: (Int) -> Unit,
+        depth: Int, visited: MutableSet<Long>,
+    ) {
+        if (depth > MAX_SCAN_DEPTH) return
         val entries = manager.withRetry(dir) { it.list(dir.smbPath) }
             .filter { it.fileName != "." && it.fileName != ".." && !it.fileName.startsWith('.') }
         val cover = entries.filter { AudioFormats.coverRank(it.fileName) >= 0 }.minByOrNull { AudioFormats.coverRank(it.fileName) }
@@ -257,7 +274,9 @@ class SmbScanner(private val manager: SmbConnectionManager) : SourceScanner {
         for (e in entries) {
             val isDir = e.fileAttributes and FileAttributes.FILE_ATTRIBUTE_DIRECTORY.value != 0L
             if (isDir) {
-                walk(dir.child(e.fileName), "$folder/${e.fileName}", out, onProgress)
+                if (e.fileAttributes and FileAttributes.FILE_ATTRIBUTE_REPARSE_POINT.value != 0L) continue
+                if (e.fileId != 0L && !visited.add(e.fileId)) continue
+                walk(dir.child(e.fileName), "$folder/${e.fileName}", out, onProgress, depth + 1, visited)
             } else if (AudioFormats.isPlayable(e.fileName)) {
                 out += Candidate(
                     uri = dir.child(e.fileName).toUri().toString(),

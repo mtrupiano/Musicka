@@ -5,10 +5,12 @@ import com.hierynomus.msfscc.FileAttributes
 import com.hierynomus.mssmb2.SMB2CreateDisposition
 import com.hierynomus.mssmb2.SMB2CreateOptions
 import com.hierynomus.mssmb2.SMB2ShareAccess
+import com.hierynomus.mssmb2.SMBApiException
 import com.hierynomus.security.bc.BCSecurityProvider
 import com.hierynomus.smbj.SMBClient
 import com.hierynomus.smbj.SmbConfig
 import com.hierynomus.smbj.auth.AuthenticationContext
+import com.hierynomus.smbj.connection.Connection
 import com.hierynomus.smbj.share.DiskShare
 import com.hierynomus.smbj.share.File
 import java.io.IOException
@@ -16,13 +18,27 @@ import java.util.EnumSet
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
+/** The server rejected the credentials, or they can't be used. Never retried automatically. */
+class SmbAuthException(message: String, cause: Throwable? = null) : IOException(message, cause)
+
+/** Connecting was refused locally because the device isn't on the share's trusted network. */
+class SmbNetworkBlockedException(message: String) : IOException(message)
+
 /**
  * Pools authenticated SMB share connections. Thread-safe; a single SMB2/3 connection multiplexes
  * concurrent reads, so playback and scanning can share it.
+ *
+ * Safety rules:
+ * - Only shares that match a configured source are contacted ([credentialsFor] returns null otherwise).
+ * - Credentials are only sent while [networkGuard] approves the current network.
+ * - After the server rejects a login, no further attempts are made with the same credentials until the
+ *   user tests or re-adds the share, so a stale password can't trigger an account lockout.
  */
 class SmbConnectionManager(
     /** Looks up credentials for a share. Called from background threads; may block. */
     private val credentialsFor: (SmbLocation) -> SmbCredentials?,
+    /** Returns a user-facing reason to refuse connecting with these credentials, or null to allow. */
+    private val networkGuard: (SmbCredentials) -> String?,
 ) {
     private val client = SMBClient(
         SmbConfig.builder()
@@ -35,44 +51,81 @@ class SmbConnectionManager(
             .build()
     )
 
-    private val shares = ConcurrentHashMap<String, DiskShare>()
+    private class Pooled(val connection: Connection, val share: DiskShare)
+
+    private val shares = ConcurrentHashMap<String, Pooled>()
+
+    /** Credential key (+ password hash) -> rejection message. */
+    private val authFailures = ConcurrentHashMap<String, String>()
 
     private fun key(loc: SmbLocation, creds: SmbCredentials?) =
         "${creds?.domain.orEmpty()}\\${creds?.username.orEmpty()}@${loc.host.lowercase()}:${loc.port}/${loc.share.lowercase()}"
 
+    private fun failureKey(loc: SmbLocation, creds: SmbCredentials?) =
+        key(loc, creds) + "#" + (creds?.password?.hashCode() ?: 0)
+
     @Throws(IOException::class)
     fun share(location: SmbLocation, explicit: SmbCredentials? = null): DiskShare {
         val creds = explicit ?: credentialsFor(location)
+            ?: throw IOException("${location.host}/${location.share} isn't a configured source")
+
+        if (explicit == null) {
+            // Explicit credentials come from the user testing a share right now, on the current network.
+            if (creds.passwordUnavailable) {
+                throw SmbAuthException("The saved password for ${location.share} can't be decrypted (was the app restored from a backup?). Remove and re-add this share.")
+            }
+            if (creds.requiresTrustedNetwork) networkGuard(creds)?.let { throw SmbNetworkBlockedException(it) }
+            authFailures[failureKey(location, creds)]?.let { throw SmbAuthException(it) }
+        }
+
         val key = key(location, creds)
-        shares[key]?.let { if (it.isConnected) return it else shares.remove(key) }
+        shares[key]?.let { if (it.share.isConnected) return it.share else close(shares.remove(key)) }
         synchronized(this) {
-            shares[key]?.let { if (it.isConnected) return it }
+            shares[key]?.let { if (it.share.isConnected) return it.share }
+            var connection: Connection? = null
             try {
-                val connection = client.connect(location.host, location.port)
-                val auth = if (creds?.username.isNullOrBlank()) {
+                connection = client.connect(location.host, location.port)
+                val auth = if (creds.username.isNullOrBlank()) {
                     AuthenticationContext.guest()
                 } else {
                     AuthenticationContext(creds.username, (creds.password ?: "").toCharArray(), creds.domain?.ifBlank { null })
                 }
-                val session = connection.authenticate(auth)
+                val session = try {
+                    connection.authenticate(auth)
+                } catch (e: SMBApiException) {
+                    val message = "Sign-in to ${location.host} was rejected (${e.status}). Check the username and password, then test the share again in Sources."
+                    authFailures[failureKey(location, creds)] = message
+                    throw SmbAuthException(message, e)
+                }
                 val share = session.connectShare(location.share) as? DiskShare
                     ?: throw IOException("'${location.share}' is not a disk share")
-                shares[key] = share
+                shares[key] = Pooled(connection, share)
                 return share
-            } catch (e: IOException) {
-                throw e
             } catch (e: Exception) {
-                throw IOException("SMB connection to ${location.host}/${location.share} failed: ${e.message}", e)
+                runCatching { connection?.close() }
+                throw e as? IOException
+                    ?: IOException("SMB connection to ${location.host}/${location.share} failed: ${e.message}", e)
             }
         }
     }
 
-    /** Drops a cached connection, e.g. after a network change made it stale. */
+    private fun close(pooled: Pooled?) {
+        pooled ?: return
+        runCatching { pooled.share.close() }
+        runCatching { pooled.connection.close() }
+    }
+
+    private fun matchesShare(key: String, location: SmbLocation) =
+        key.substringAfter('@').substringBefore('#') == "${location.host.lowercase()}:${location.port}/${location.share.lowercase()}"
+
+    /** Drops cached connections to a share, e.g. after a network change made them stale. */
     fun invalidate(location: SmbLocation) {
-        val prefix = "@${location.host.lowercase()}:${location.port}/${location.share.lowercase()}"
-        shares.keys.filter { it.endsWith(prefix) }.forEach { k ->
-            shares.remove(k)?.let { runCatching { it.close() } }
-        }
+        shares.keys.filter { matchesShare(it, location) }.forEach { close(shares.remove(it)) }
+    }
+
+    /** Allows sign-in attempts again after the user re-enters or re-tests credentials. */
+    fun clearAuthFailures(location: SmbLocation) {
+        authFailures.keys.removeIf { matchesShare(it, location) }
     }
 
     @Throws(IOException::class)
@@ -87,12 +140,16 @@ class SmbConnectionManager(
         )
     }
 
-    /** Runs [block] against the share, reconnecting once if the cached connection has gone stale. */
+    /**
+     * Runs [block] against the share, reconnecting once if the cached connection has gone stale.
+     * Rejected or blocked sign-ins are not retried.
+     */
     @Throws(IOException::class)
     fun <T> withRetry(location: SmbLocation, block: (DiskShare) -> T): T {
         return try {
             block(share(location))
         } catch (first: Exception) {
+            if (first is SmbAuthException || first is SmbNetworkBlockedException) throw first
             invalidate(location)
             try {
                 block(share(location))
@@ -106,6 +163,7 @@ class SmbConnectionManager(
     @Throws(IOException::class)
     fun test(location: SmbLocation, creds: SmbCredentials) {
         invalidate(location)
+        clearAuthFailures(location)
         val share = share(location, creds)
         if (location.path.isNotEmpty() && !share.folderExists(location.smbPath)) {
             throw IOException("Folder '${location.path}' not found on share '${location.share}'")

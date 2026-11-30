@@ -24,6 +24,9 @@ data class SourceEntity(
     val lastScanAt: Long? = null,
     val lastScanError: String? = null,
     val trackCount: Int = 0,
+    /** SMB only: [com.mtrupiano.musicka.data.NetworkIdentity] ID of the network credentials may be sent on. */
+    val trustedNetwork: String? = null,
+    val trustedNetworkLabel: String? = null,
 )
 
 @Entity(

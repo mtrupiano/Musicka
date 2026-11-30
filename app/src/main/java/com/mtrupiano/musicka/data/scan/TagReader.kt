@@ -82,7 +82,9 @@ object TagReader {
                 val size = ((ch[4].toLong() and 0xFF) shl 24) or ((ch[5].toLong() and 0xFF) shl 16) or
                     ((ch[6].toLong() and 0xFF) shl 8) or (ch[7].toLong() and 0xFF)
                 when (id) {
-                    "COMM" -> format = source.readFully(pos + 8, size.toInt())?.let { AiffFormat.parse(it, isAifc) }
+                    "COMM" -> if (size in AiffFormat.MIN_COMM_SIZE..AiffFormat.MAX_COMM_SIZE) {
+                        format = source.readFully(pos + 8, size.toInt())?.let { AiffFormat.parse(it, isAifc) }
+                    }
                     "ID3 ", "id3 " -> if (size < 16_000_000) id3 = source.readFully(pos + 8, size.toInt())
                 }
                 pos += 8 + size + (size and 1)

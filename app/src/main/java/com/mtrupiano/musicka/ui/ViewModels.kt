@@ -123,6 +123,8 @@ class SourcesViewModel(private val c: AppContainer) : ViewModel() {
         c.scanner.scan(id)
     }
 
+    suspend fun trustCurrentNetwork(source: SourceEntity): String? = c.sources.trustCurrentNetwork(source)
+
     fun rescan(source: SourceEntity) = c.scanner.scan(source.id)
     fun rescanAll() = c.scanner.scanAll()
     fun setEnabled(source: SourceEntity, enabled: Boolean) = viewModelScope.launch { c.sources.setEnabled(source, enabled) }

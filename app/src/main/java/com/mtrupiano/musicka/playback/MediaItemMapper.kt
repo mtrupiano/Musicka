@@ -25,8 +25,6 @@ object MediaItemMapper {
         return MediaItem.Builder()
             .setMediaId(track.id.toString())
             .setUri(uri)
-            // Survives the controller -> session hop, which strips localConfiguration.
-            .setRequestMetadata(MediaItem.RequestMetadata.Builder().setMediaUri(uri).build())
             .setMediaMetadata(
                 MediaMetadata.Builder()
                     .setTitle(track.title)

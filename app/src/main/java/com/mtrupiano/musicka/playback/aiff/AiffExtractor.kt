@@ -87,6 +87,9 @@ class AiffExtractor : Extractor {
                 ((chunkHeader[6].toLong() and 0xFF) shl 8) or (chunkHeader[7].toLong() and 0xFF)
             when (id) {
                 "COMM" -> {
+                    if (size !in AiffFormat.MIN_COMM_SIZE..AiffFormat.MAX_COMM_SIZE) {
+                        throw ParserException.createForMalformedContainer("Bad COMM chunk size $size", null)
+                    }
                     val body = ByteArray(size.toInt())
                     input.readFully(body, 0, body.size)
                     if (size % 2 == 1L) input.skipFully(1)
@@ -94,12 +97,14 @@ class AiffExtractor : Extractor {
                 }
                 "SSND" -> {
                     val f = fmt ?: throw ParserException.createForMalformedContainer("SSND before COMM", null)
-                    if (!f.isSupported) throw ParserException.createForUnsupportedContainerFeature("AIFF compression ${f.compression}")
+                    if (!f.isSupported) throw ParserException.createForUnsupportedContainerFeature("AIFF format ${f.compression} ${f.bitsPerSample}-bit ${f.sampleRate} Hz ${f.channels}ch")
+                    if (size < 8) throw ParserException.createForMalformedContainer("Bad SSND chunk size $size", null)
                     val ssnd = ByteArray(8)
                     input.readFully(ssnd, 0, 8)
                     val offset = ((ssnd[0].toLong() and 0xFF) shl 24) or ((ssnd[1].toLong() and 0xFF) shl 16) or
                         ((ssnd[2].toLong() and 0xFF) shl 8) or (ssnd[3].toLong() and 0xFF)
-                    input.skipFully(offset.toInt())
+                    if (offset > size - 8) throw ParserException.createForMalformedContainer("SSND offset $offset beyond chunk", null)
+                    skipLong(input, offset)
                     dataStart = input.position
                     val declaredEnd = dataStart + size - 8 - offset
                     val framesEnd = dataStart + f.sampleFrames * f.bytesPerFrame
@@ -108,8 +113,18 @@ class AiffExtractor : Extractor {
                     format = f
                     return f
                 }
-                else -> input.skipFully((size + (size and 1)).toInt())
+                else -> skipLong(input, size + (size and 1))
             }
+        }
+    }
+
+    /** Chunk sizes are unsigned 32-bit, so they can exceed Int.MAX_VALUE. */
+    private fun skipLong(input: ExtractorInput, bytes: Long) {
+        var remaining = bytes
+        while (remaining > 0) {
+            val n = min(remaining, (1 shl 30).toLong()).toInt()
+            input.skipFully(n)
+            remaining -= n
         }
     }
 

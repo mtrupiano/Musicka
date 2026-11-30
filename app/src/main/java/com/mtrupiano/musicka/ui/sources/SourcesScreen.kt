@@ -1,5 +1,7 @@
 package com.mtrupiano.musicka.ui.sources
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.text.format.DateUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -23,6 +25,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
@@ -36,6 +39,8 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -48,10 +53,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mtrupiano.musicka.data.db.SourceEntity
 import com.mtrupiano.musicka.data.db.SourceType
@@ -72,8 +79,12 @@ fun SourcesScreen(vm: SourcesViewModel) {
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         uri?.let(vm::addFolder)
     }
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val withLocation = rememberLocationGate()
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 title = { Text("Sources") },
@@ -104,7 +115,21 @@ fun SourcesScreen(vm: SourcesViewModel) {
             }
             LazyColumn(Modifier.fillMaxSize()) {
                 items(list, key = { it.id }) { s ->
-                    SourceRow(s, scanning = scan.running && scan.sourceName == s.name, onRescan = { vm.rescan(s) }, onToggle = { vm.setEnabled(s, it) }, onRemove = { confirmRemove = s })
+                    SourceRow(
+                        s,
+                        scanning = scan.running && scan.sourceName == s.name,
+                        onRescan = { vm.rescan(s) },
+                        onToggle = { vm.setEnabled(s, it) },
+                        onRemove = { confirmRemove = s },
+                        onTrustNetwork = {
+                            withLocation {
+                                scope.launch {
+                                    val label = vm.trustCurrentNetwork(s)
+                                    snackbar.showSnackbar(label?.let { "${s.name} will sign in on $it" } ?: "Connect to Wi-Fi or Ethernet first")
+                                }
+                            }
+                        },
+                    )
                 }
                 if (list.isEmpty()) item {
                     Text(
@@ -117,7 +142,7 @@ fun SourcesScreen(vm: SourcesViewModel) {
         }
     }
 
-    if (addSmb) AddSmbDialog(vm, onDismiss = { addSmb = false })
+    if (addSmb) AddSmbDialog(vm, withLocation, onDismiss = { addSmb = false })
     confirmRemove?.let { s ->
         AlertDialog(
             onDismissRequest = { confirmRemove = null },
@@ -129,8 +154,40 @@ fun SourcesScreen(vm: SourcesViewModel) {
     }
 }
 
+/**
+ * Runs an action after asking for location permission, which Android requires before it reveals the
+ * Wi-Fi network name used to tie SMB credentials to a network. The action runs even if it's denied;
+ * NetworkIdentity then falls back to a weaker network fingerprint.
+ */
 @Composable
-private fun SourceRow(s: SourceEntity, scanning: Boolean, onRescan: () -> Unit, onToggle: (Boolean) -> Unit, onRemove: () -> Unit) {
+private fun rememberLocationGate(): (() -> Unit) -> Unit {
+    val context = LocalContext.current
+    var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        pending?.invoke()
+        pending = null
+    }
+    return { action ->
+        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            action()
+        } else {
+            pending = action
+            launcher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+        }
+    }
+}
+
+@Composable
+private fun SourceRow(
+    s: SourceEntity,
+    scanning: Boolean,
+    onRescan: () -> Unit,
+    onToggle: (Boolean) -> Unit,
+    onRemove: () -> Unit,
+    onTrustNetwork: () -> Unit,
+) {
+    val needsTrust = s.type == SourceType.SMB && !s.username.isNullOrBlank()
     var menu by remember { mutableStateOf(false) }
     val icon = when (s.type) {
         SourceType.MEDIA_STORE -> Icons.Filled.PhoneAndroid
@@ -152,6 +209,13 @@ private fun SourceRow(s: SourceEntity, scanning: Boolean, onRescan: () -> Unit, 
             supportingContent = {
                 Column {
                     Text(subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (needsTrust) {
+                        if (s.trustedNetworkLabel != null) {
+                            Text("Signs in only on ${s.trustedNetworkLabel}", style = MaterialTheme.typography.bodySmall)
+                        } else {
+                            Text("Not tied to a network: won't sign in until you trust one", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        }
+                    }
                     s.lastScanError?.let { Text("Last scan failed: $it", color = MaterialTheme.colorScheme.error, maxLines = 3, overflow = TextOverflow.Ellipsis) }
                 }
             },
@@ -163,6 +227,9 @@ private fun SourceRow(s: SourceEntity, scanning: Boolean, onRescan: () -> Unit, 
                         IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
                         DropdownMenu(menu, { menu = false }) {
                             DropdownMenuItem(text = { Text("Rescan") }, leadingIcon = { Icon(Icons.Filled.Refresh, null) }, onClick = { menu = false; onRescan() })
+                            if (needsTrust) {
+                                DropdownMenuItem(text = { Text("Trust current network") }, leadingIcon = { Icon(Icons.Filled.Wifi, null) }, onClick = { menu = false; onTrustNetwork() })
+                            }
                             DropdownMenuItem(text = { Text("Remove") }, leadingIcon = { Icon(Icons.Filled.Delete, null) }, onClick = { menu = false; onRemove() })
                         }
                     }
@@ -173,7 +240,7 @@ private fun SourceRow(s: SourceEntity, scanning: Boolean, onRescan: () -> Unit, 
 }
 
 @Composable
-private fun AddSmbDialog(vm: SourcesViewModel, onDismiss: () -> Unit) {
+private fun AddSmbDialog(vm: SourcesViewModel, withLocation: (() -> Unit) -> Unit, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf("") }
     var host by remember { mutableStateOf("") }
@@ -228,12 +295,23 @@ private fun AddSmbDialog(vm: SourcesViewModel, onDismiss: () -> Unit) {
                 status?.let { (ok, msg) ->
                     Text(msg, color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
+                if (user.isNotBlank()) {
+                    Text(
+                        "To protect your password, Musicka will only sign in to this share on the network you're connected to now. Android asks for location access so the app can read the Wi-Fi name.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         },
         confirmButton = {
             TextButton(enabled = location() != null, onClick = {
-                location()?.let { vm.addSmb(name.trim(), it, creds()) }
-                onDismiss()
+                val loc = location() ?: return@TextButton
+                val add = {
+                    vm.addSmb(name.trim(), loc, creds())
+                    onDismiss()
+                }
+                if (user.isNotBlank()) withLocation(add) else add()
             }) { Text("Add & scan") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },

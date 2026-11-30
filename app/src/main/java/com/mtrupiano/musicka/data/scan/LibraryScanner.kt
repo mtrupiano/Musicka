@@ -6,7 +6,9 @@ import com.mtrupiano.musicka.data.db.MusickaDatabase
 import com.mtrupiano.musicka.data.db.SourceEntity
 import com.mtrupiano.musicka.data.db.SourceType
 import com.mtrupiano.musicka.data.smb.SmbConnectionManager
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -103,11 +105,18 @@ class LibraryScanner(
             val present = candidates.mapTo(HashSet()) { it.uri }
             val removed = existing.values.filter { it.uri !in present }.map { it.id }
             removed.chunked(500).forEach { trackDao.deleteByIds(it) }
-        } catch (e: Exception) {
+        } catch (e: CancellationException) {
+            error = "Cancelled"
+            throw e
+        } catch (e: Throwable) {
+            // Includes Errors (e.g. OutOfMemoryError from a hostile file, StackOverflowError) so one bad
+            // source can't crash the app.
             Log.e(TAG, "Scan of ${source.name} failed", e)
             error = e.message ?: e.javaClass.simpleName
         } finally {
-            db.sourceDao().markScanned(source.id, System.currentTimeMillis(), error)
+            withContext(NonCancellable) {
+                db.sourceDao().markScanned(source.id, System.currentTimeMillis(), error)
+            }
             _state.value = ScanState()
         }
     }

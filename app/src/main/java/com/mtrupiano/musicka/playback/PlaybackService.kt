@@ -176,22 +176,20 @@ class PlaybackService : MediaSessionService() {
     }
 
     private inner class SessionCallback : MediaSession.Callback {
-        /** Items from controllers lose their URI; rebuild them from the library by media ID. */
+        /**
+         * The session is exported (Bluetooth, lock screen, Android Auto), so any app can send items.
+         * Only library tracks can be queued: each item is rebuilt from the database by media ID and any
+         * URI a controller supplies is ignored, so other apps can't make the player open arbitrary
+         * files, granted content URIs, or network hosts.
+         */
         override fun onAddMediaItems(
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo,
             mediaItems: List<MediaItem>,
         ): ListenableFuture<List<MediaItem>> = scope.future {
-            val missing = mediaItems.filter { it.localConfiguration == null }.mapNotNull { it.mediaId.toLongOrNull() }
-            val resolved = container.library.tracksByIds(missing).associateBy { it.id.toString() }
-            mediaItems.mapNotNull { item ->
-                when {
-                    item.localConfiguration != null -> item
-                    resolved[item.mediaId] != null -> MediaItemMapper.toMediaItem(resolved.getValue(item.mediaId))
-                    item.requestMetadata.mediaUri != null -> item.buildUpon().setUri(item.requestMetadata.mediaUri).build()
-                    else -> null
-                }
-            }
+            val resolved = container.library.tracksByIds(mediaItems.mapNotNull { it.mediaId.toLongOrNull() })
+                .associateBy { it.id.toString() }
+            mediaItems.mapNotNull { item -> resolved[item.mediaId]?.let(MediaItemMapper::toMediaItem) }
         }
 
         override fun onPlaybackResumption(

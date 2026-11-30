@@ -2,6 +2,7 @@ package com.mtrupiano.musicka
 
 import android.app.Application
 import com.mtrupiano.musicka.data.LibraryRepository
+import com.mtrupiano.musicka.data.NetworkIdentity
 import com.mtrupiano.musicka.data.PlaylistRepository
 import com.mtrupiano.musicka.data.SettingsRepository
 import com.mtrupiano.musicka.data.SourceRepository
@@ -24,8 +25,12 @@ class AppContainer(app: Application) {
 
     // SmbConnectionManager needs credentials from SourceRepository, which needs the manager to
     // invalidate connections; break the cycle with a lazy lookup.
-    val smb: SmbConnectionManager = SmbConnectionManager { location -> sources.credentialsBlocking(location) }
-    val sources = SourceRepository(app, database, smb)
+    val network = NetworkIdentity(app)
+    val smb: SmbConnectionManager = SmbConnectionManager(
+        credentialsFor = { location -> sources.credentialsBlocking(location) },
+        networkGuard = { creds -> network.check(creds.trustedNetwork) },
+    )
+    val sources = SourceRepository(app, database, smb, network)
     val library = LibraryRepository(database)
     val playlists = PlaylistRepository(database)
     val artwork = ArtworkStore(app)

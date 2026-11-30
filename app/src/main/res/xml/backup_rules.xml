@@ -1,13 +1,16 @@
-<?xml version="1.0" encoding="utf-8"?><!--
-   Sample backup rules file; uncomment and customize as necessary.
-   See https://developer.android.com/guide/topics/data/autobackup
-   for details.
-   Note: This file is ignored for devices older than API 31
-   See https://developer.android.com/about/versions/12/backup-restore
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+   Auto Backup rules (used when data_extraction_rules isn't, i.e. Android 11 and below).
+   The library database holds SMB hosts, usernames and Keystore-encrypted passwords. The Keystore key
+   never leaves the device, so restored passwords couldn't be decrypted anyway; keeping the database
+   out of backups avoids leaking share details and avoids failed sign-ins after a restore. The library
+   is rebuilt by rescanning; playlists are not backed up.
 -->
 <full-backup-content>
-    <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
+    <exclude domain="database" path="musicka.db" />
+    <exclude domain="database" path="musicka.db-wal" />
+    <exclude domain="database" path="musicka.db-shm" />
+    <exclude domain="database" path="musicka.db-journal" />
+    <exclude domain="sharedpref" path="queue.xml" />
+    <exclude domain="file" path="artwork/" />
 </full-backup-content>
