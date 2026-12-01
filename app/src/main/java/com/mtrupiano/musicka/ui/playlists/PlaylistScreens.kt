@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
@@ -47,6 +48,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mtrupiano.musicka.ui.LocalTrackActions
 import com.mtrupiano.musicka.ui.PlaylistDetailViewModel
 import com.mtrupiano.musicka.ui.PlaylistsViewModel
+import com.mtrupiano.musicka.ui.components.FastScrollbar
+import com.mtrupiano.musicka.ui.components.rememberFastScrollTarget
+import com.mtrupiano.musicka.ui.components.sectionLetter
 import com.mtrupiano.musicka.ui.components.Artwork
 import com.mtrupiano.musicka.ui.components.EmptyState
 import com.mtrupiano.musicka.ui.components.ExtraAction
@@ -70,14 +74,19 @@ fun PlaylistsScreen(vm: PlaylistsViewModel, onOpen: (Long) -> Unit) {
         when {
             list == null -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
             list.isEmpty() -> EmptyState(Icons.AutoMirrored.Filled.QueueMusic, "No playlists", "Create one, or use “Add to playlist…” on any track.", Modifier.padding(padding))
-            else -> LazyColumn(Modifier.fillMaxSize().padding(padding)) {
-                items(list, key = { it.id }) { p ->
-                    ListItem(
-                        headlineContent = { Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        supportingContent = { Text("${p.trackCount} tracks · ${formatDuration(p.durationMs)}") },
-                        leadingContent = { Artwork(p.artworkUri, Modifier.size(48.dp), placeholder = Icons.AutoMirrored.Filled.QueueMusic) },
-                        modifier = Modifier.clickable { onOpen(p.id) },
-                    )
+            else -> {
+                val listState = rememberLazyListState()
+                FastScrollbar(rememberFastScrollTarget(listState), Modifier.fillMaxSize().padding(padding), { i -> list.getOrNull(i)?.let { sectionLetter(it.name) } }) {
+                    LazyColumn(Modifier.fillMaxSize(), state = listState) {
+                        items(list, key = { it.id }) { p ->
+                            ListItem(
+                                headlineContent = { Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                supportingContent = { Text("${p.trackCount} tracks · ${formatDuration(p.durationMs)}") },
+                                leadingContent = { Artwork(p.artworkUri, Modifier.size(48.dp), placeholder = Icons.AutoMirrored.Filled.QueueMusic) },
+                                modifier = Modifier.clickable { onOpen(p.id) },
+                            )
+                        }
+                    }
                 }
             }
         }

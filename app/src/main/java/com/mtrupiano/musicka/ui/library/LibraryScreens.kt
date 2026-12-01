@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
@@ -71,6 +73,9 @@ import com.mtrupiano.musicka.ui.ArtistViewModel
 import com.mtrupiano.musicka.ui.FolderViewModel
 import com.mtrupiano.musicka.ui.LibraryViewModel
 import com.mtrupiano.musicka.ui.LocalTrackActions
+import com.mtrupiano.musicka.ui.components.FastScrollbar
+import com.mtrupiano.musicka.ui.components.rememberFastScrollTarget
+import com.mtrupiano.musicka.ui.components.sectionLetter
 import com.mtrupiano.musicka.ui.components.Artwork
 import com.mtrupiano.musicka.ui.components.EmptyState
 import com.mtrupiano.musicka.ui.components.TrackRow
@@ -149,31 +154,41 @@ private fun SongsTab(vm: LibraryViewModel, songs: List<TrackEntity>?) {
     val sort by vm.sort.collectAsStateWithLifecycle()
     var sortMenu by remember { mutableStateOf(false) }
     if (songs == null) return Loading()
-    LazyColumn(Modifier.fillMaxSize()) {
-        item {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                FilledTonalButton(onClick = { actions.play(songs, shuffle = true) }) {
-                    Icon(Icons.Filled.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Shuffle ${songs.size}")
-                }
-                Spacer(Modifier.weight(1f))
-                Box {
-                    TextButton(onClick = { sortMenu = true }) {
-                        Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(sort.label)
+    val listState = rememberLazyListState()
+    // Index 0 is the shuffle/sort header, so song i is list item i + 1.
+    val bubble: ((Int) -> String?)? = when (sort) {
+        SongSort.TITLE -> { i -> songs.getOrNull(i - 1)?.let { sectionLetter(it.title) } }
+        SongSort.ARTIST -> { i -> songs.getOrNull(i - 1)?.let { sectionLetter(it.artist) } }
+        SongSort.ALBUM -> { i -> songs.getOrNull(i - 1)?.let { sectionLetter(it.album) } }
+        SongSort.RECENT -> null
+    }
+    FastScrollbar(rememberFastScrollTarget(listState), Modifier.fillMaxSize(), bubble) {
+        LazyColumn(Modifier.fillMaxSize(), state = listState) {
+            item {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    FilledTonalButton(onClick = { actions.play(songs, shuffle = true) }) {
+                        Icon(Icons.Filled.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Shuffle ${songs.size}")
                     }
-                    DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
-                        SongSort.entries.forEach { s ->
-                            DropdownMenuItem(text = { Text(s.label) }, onClick = { vm.sort.value = s; sortMenu = false })
+                    Spacer(Modifier.weight(1f))
+                    Box {
+                        TextButton(onClick = { sortMenu = true }) {
+                            Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(sort.label)
+                        }
+                        DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                            SongSort.entries.forEach { s ->
+                                DropdownMenuItem(text = { Text(s.label) }, onClick = { vm.sort.value = s; sortMenu = false })
+                            }
                         }
                     }
                 }
             }
-        }
-        itemsIndexed(songs, key = { _, t -> t.id }) { i, t ->
-            TrackRow(t, onClick = { actions.play(songs, i) })
+            itemsIndexed(songs, key = { _, t -> t.id }) { i, t ->
+                TrackRow(t, onClick = { actions.play(songs, i) })
+            }
         }
     }
 }
@@ -182,14 +197,18 @@ private fun SongsTab(vm: LibraryViewModel, songs: List<TrackEntity>?) {
 private fun AlbumsTab(vm: LibraryViewModel, onAlbum: (AlbumSummary) -> Unit) {
     val albums by vm.albums.collectAsStateWithLifecycle()
     val list = albums ?: return Loading()
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(160.dp),
-        contentPadding = PaddingValues(12.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        items(list, key = { "${it.album}\u0000${it.albumArtist}" }) { a -> AlbumTile(a) { onAlbum(a) } }
+    val gridState = rememberLazyGridState()
+    FastScrollbar(rememberFastScrollTarget(gridState), Modifier.fillMaxSize(), { i -> list.getOrNull(i)?.let { sectionLetter(it.album) } }) {
+        LazyVerticalGrid(
+            state = gridState,
+            columns = GridCells.Adaptive(160.dp),
+            contentPadding = PaddingValues(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            items(list, key = { "${it.album}\u0000${it.albumArtist}" }) { a -> AlbumTile(a) { onAlbum(a) } }
+        }
     }
 }
 
@@ -213,14 +232,17 @@ fun AlbumTile(album: AlbumSummary, modifier: Modifier = Modifier, onClick: () ->
 private fun ArtistsTab(vm: LibraryViewModel, onArtist: (String) -> Unit) {
     val artists by vm.artists.collectAsStateWithLifecycle()
     val list = artists ?: return Loading()
-    LazyColumn(Modifier.fillMaxSize()) {
-        items(list, key = ArtistSummary::name) { a ->
-            ListItem(
-                headlineContent = { Text(a.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                supportingContent = { Text("${a.albumCount} albums · ${a.trackCount} tracks") },
-                leadingContent = { Artwork(a.artworkUri, Modifier.size(48.dp), corner = 24.dp, placeholder = Icons.Filled.Person) },
-                modifier = Modifier.clickable { onArtist(a.name) },
-            )
+    val listState = rememberLazyListState()
+    FastScrollbar(rememberFastScrollTarget(listState), Modifier.fillMaxSize(), { i -> list.getOrNull(i)?.let { sectionLetter(it.name) } }) {
+        LazyColumn(Modifier.fillMaxSize(), state = listState) {
+            items(list, key = ArtistSummary::name) { a ->
+                ListItem(
+                    headlineContent = { Text(a.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    supportingContent = { Text("${a.albumCount} albums · ${a.trackCount} tracks") },
+                    leadingContent = { Artwork(a.artworkUri, Modifier.size(48.dp), corner = 24.dp, placeholder = Icons.Filled.Person) },
+                    modifier = Modifier.clickable { onArtist(a.name) },
+                )
+            }
         }
     }
 }
@@ -229,14 +251,18 @@ private fun ArtistsTab(vm: LibraryViewModel, onArtist: (String) -> Unit) {
 private fun FoldersTab(vm: LibraryViewModel, onFolder: (FolderSummary) -> Unit) {
     val folders by vm.folders.collectAsStateWithLifecycle()
     val list = folders ?: return Loading()
-    LazyColumn(Modifier.fillMaxSize()) {
-        items(list, key = { "${it.sourceId}/${it.folder}" }) { f ->
-            ListItem(
-                headlineContent = { Text(f.folder.substringAfterLast('/').ifEmpty { f.folder.ifEmpty { "/" } }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                supportingContent = { Text("${f.sourceName} · ${f.folder} · ${f.trackCount} tracks", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                leadingContent = { Icon(Icons.Filled.Folder, contentDescription = null) },
-                modifier = Modifier.clickable { onFolder(f) },
-            )
+    val listState = rememberLazyListState()
+    // Folders are ordered by source and path, not by the name shown, so a letter bubble would mislead.
+    FastScrollbar(rememberFastScrollTarget(listState), Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.fillMaxSize(), state = listState) {
+            items(list, key = { "${it.sourceId}/${it.folder}" }) { f ->
+                ListItem(
+                    headlineContent = { Text(f.folder.substringAfterLast('/').ifEmpty { f.folder.ifEmpty { "/" } }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    supportingContent = { Text("${f.sourceName} · ${f.folder} · ${f.trackCount} tracks", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    leadingContent = { Icon(Icons.Filled.Folder, contentDescription = null) },
+                    modifier = Modifier.clickable { onFolder(f) },
+                )
+            }
         }
     }
 }
