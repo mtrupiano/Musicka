@@ -1,6 +1,20 @@
 package com.mtrupiano.musicka.ui.library
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SearchOff
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -97,16 +111,20 @@ fun LibraryScreen(
     val scope = rememberCoroutineScope()
     val scan by vm.scanState.collectAsStateWithLifecycle()
     val songs by vm.songs.collectAsStateWithLifecycle()
+    val librarySize by vm.librarySize.collectAsStateWithLifecycle()
+    val filter by vm.filter.collectAsStateWithLifecycle()
 
     Column(Modifier.fillMaxSize()) {
-        TopAppBar(title = { Text("Library") })
+        TopAppBar(title = {
+            FilterField(filter, onChange = { vm.filter.value = it }, placeholder = "Filter library", modifier = Modifier.padding(end = 16.dp))
+        })
         ScanBanner(scan)
         PrimaryTabRow(selectedTabIndex = pager.currentPage) {
             libraryTabs.forEachIndexed { i, label ->
                 Tab(selected = pager.currentPage == i, onClick = { scope.launch { pager.animateScrollToPage(i) } }, text = { Text(label) })
             }
         }
-        if (songs?.isEmpty() == true && !scan.running) {
+        if (librarySize == 0 && !scan.running) {
             EmptyState(Icons.Filled.LibraryMusic, "No music yet", "Add your device's music, a folder, or a network share.") {
                 Button(onClick = onAddSources) { Text("Add sources") }
             }
@@ -114,10 +132,10 @@ fun LibraryScreen(
         }
         HorizontalPager(pager, modifier = Modifier.fillMaxSize(), beyondViewportPageCount = 1) { page ->
             when (page) {
-                0 -> SongsTab(vm, songs)
-                1 -> AlbumsTab(vm, onAlbum)
-                2 -> ArtistsTab(vm, onArtist)
-                3 -> FoldersTab(vm, onFolder)
+                0 -> SongsTab(vm, songs, filter)
+                1 -> AlbumsTab(vm, filter, onAlbum)
+                2 -> ArtistsTab(vm, filter, onArtist)
+                3 -> FoldersTab(vm, filter, onFolder)
             }
         }
     }
@@ -148,13 +166,68 @@ private fun Loading() {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
 }
 
+/**
+ * Scrolls to the top when [results] change because [filter] changed. Not on first composition (coming
+ * back from a detail screen keeps the saved position), and only once the new results have arrived, since
+ * lazy lists otherwise keep the old first item in view if it's still in the filtered list.
+ */
 @Composable
-private fun SongsTab(vm: LibraryViewModel, songs: List<TrackEntity>?) {
+private fun ScrollToTopOnNewResults(results: List<*>, filter: String, scrollToTop: suspend () -> Unit) {
+    var appliedFilter by rememberSaveable { mutableStateOf(filter) }
+    LaunchedEffect(results) {
+        if (filter != appliedFilter) {
+            appliedFilter = filter
+            scrollToTop()
+        }
+    }
+}
+
+@Composable
+private fun NoMatches(filter: String) =
+    EmptyState(Icons.Filled.SearchOff, "No matches", "Nothing here matches “${filter.trim()}”.")
+
+/** Compact pill-shaped text field for filtering a list in place. */
+@Composable
+fun FilterField(value: String, onChange: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier) {
+    val focus = LocalFocusManager.current
+    BasicTextField(
+        value = value,
+        onValueChange = onChange,
+        singleLine = true,
+        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+        modifier = modifier.fillMaxWidth().height(48.dp),
+        decorationBox = { inner ->
+            Row(
+                Modifier.fillMaxSize().clip(RoundedCornerShape(24.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(start = 16.dp, end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Filled.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(12.dp))
+                Box(Modifier.weight(1f)) {
+                    if (value.isEmpty()) {
+                        Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    inner()
+                }
+                if (value.isNotEmpty()) {
+                    IconButton(onClick = { onChange(""); focus.clearFocus() }) { Icon(Icons.Filled.Close, contentDescription = "Clear filter") }
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun SongsTab(vm: LibraryViewModel, songs: List<TrackEntity>?, filter: String) {
     val actions = LocalTrackActions.current
     val sort by vm.sort.collectAsStateWithLifecycle()
     var sortMenu by remember { mutableStateOf(false) }
     if (songs == null) return Loading()
     val listState = rememberLazyListState()
+    ScrollToTopOnNewResults(songs, filter) { listState.scrollToItem(0) }
     // Index 0 is the shuffle/sort header, so song i is list item i + 1.
     val bubble: ((Int) -> String?)? = when (sort) {
         SongSort.TITLE -> { i -> songs.getOrNull(i - 1)?.let { sectionLetter(it.title) } }
@@ -189,15 +262,18 @@ private fun SongsTab(vm: LibraryViewModel, songs: List<TrackEntity>?) {
             itemsIndexed(songs, key = { _, t -> t.id }) { i, t ->
                 TrackRow(t, onClick = { actions.play(songs, i) })
             }
+            if (songs.isEmpty() && filter.isNotBlank()) item { NoMatches(filter) }
         }
     }
 }
 
 @Composable
-private fun AlbumsTab(vm: LibraryViewModel, onAlbum: (AlbumSummary) -> Unit) {
+private fun AlbumsTab(vm: LibraryViewModel, filter: String, onAlbum: (AlbumSummary) -> Unit) {
     val albums by vm.albums.collectAsStateWithLifecycle()
     val list = albums ?: return Loading()
+    if (list.isEmpty() && filter.isNotBlank()) return NoMatches(filter)
     val gridState = rememberLazyGridState()
+    ScrollToTopOnNewResults(list, filter) { gridState.scrollToItem(0) }
     FastScrollbar(rememberFastScrollTarget(gridState), Modifier.fillMaxSize(), { i -> list.getOrNull(i)?.let { sectionLetter(it.album) } }) {
         LazyVerticalGrid(
             state = gridState,
@@ -229,10 +305,12 @@ fun AlbumTile(album: AlbumSummary, modifier: Modifier = Modifier, onClick: () ->
 }
 
 @Composable
-private fun ArtistsTab(vm: LibraryViewModel, onArtist: (String) -> Unit) {
+private fun ArtistsTab(vm: LibraryViewModel, filter: String, onArtist: (String) -> Unit) {
     val artists by vm.artists.collectAsStateWithLifecycle()
     val list = artists ?: return Loading()
+    if (list.isEmpty() && filter.isNotBlank()) return NoMatches(filter)
     val listState = rememberLazyListState()
+    ScrollToTopOnNewResults(list, filter) { listState.scrollToItem(0) }
     FastScrollbar(rememberFastScrollTarget(listState), Modifier.fillMaxSize(), { i -> list.getOrNull(i)?.let { sectionLetter(it.name) } }) {
         LazyColumn(Modifier.fillMaxSize(), state = listState) {
             items(list, key = ArtistSummary::name) { a ->
@@ -248,10 +326,12 @@ private fun ArtistsTab(vm: LibraryViewModel, onArtist: (String) -> Unit) {
 }
 
 @Composable
-private fun FoldersTab(vm: LibraryViewModel, onFolder: (FolderSummary) -> Unit) {
+private fun FoldersTab(vm: LibraryViewModel, filter: String, onFolder: (FolderSummary) -> Unit) {
     val folders by vm.folders.collectAsStateWithLifecycle()
     val list = folders ?: return Loading()
+    if (list.isEmpty() && filter.isNotBlank()) return NoMatches(filter)
     val listState = rememberLazyListState()
+    ScrollToTopOnNewResults(list, filter) { listState.scrollToItem(0) }
     // Folders are ordered by source and path, not by the name shown, so a letter bubble would mislead.
     FastScrollbar(rememberFastScrollTarget(listState), Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), state = listState) {

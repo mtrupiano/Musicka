@@ -13,11 +13,13 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.mtrupiano.musicka.AppContainer
 import com.mtrupiano.musicka.MusickaApp
 import com.mtrupiano.musicka.data.AudioSettings
+import com.mtrupiano.musicka.data.LibraryFilter
 import com.mtrupiano.musicka.data.SongSort
 import com.mtrupiano.musicka.data.db.SourceEntity
 import com.mtrupiano.musicka.data.db.TrackEntity
 import com.mtrupiano.musicka.data.smb.SmbCredentials
 import com.mtrupiano.musicka.data.smb.SmbLocation
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.Flow
@@ -27,6 +29,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -49,13 +55,27 @@ object AppViewModels {
 private fun <T> Flow<T>.stateIn(vm: ViewModel, initial: T): StateFlow<T> =
     stateIn(vm.viewModelScope, SharingStarted.WhileSubscribed(5_000), initial)
 
-@OptIn(ExperimentalCoroutinesApi::class)
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 class LibraryViewModel(c: AppContainer) : ViewModel() {
     val sort = MutableStateFlow(SongSort.TITLE)
-    val songs = sort.flatMapLatest { c.library.songs(it) }.stateIn(this, null)
-    val albums = c.library.albums().stateIn(this, null)
-    val artists = c.library.artists().stateIn(this, null)
-    val folders = c.library.folders().stateIn(this, null)
+    /** Text in the library's filter bar; applies to every tab. */
+    val filter = MutableStateFlow("")
+
+    // Clearing applies at once; typing waits for a short pause so each keystroke doesn't re-filter.
+    private val activeFilter = filter.debounce { if (it.isBlank()) 0L else 150L }.distinctUntilChanged()
+
+    private fun <T> Flow<List<T>>.filtered(fields: (T) -> List<String?>): StateFlow<List<T>?> =
+        map { LibraryFilter.index(it, fields) }
+            .combine(activeFilter) { index, query -> index.filter(query) }
+            .flowOn(Dispatchers.Default)
+            .stateIn(this@LibraryViewModel, null)
+
+    /** Unfiltered song count, null while loading, to tell "empty library" apart from "no matches". */
+    val librarySize = c.library.trackCount().stateIn(this, null)
+    val songs = sort.flatMapLatest { c.library.songs(it) }.filtered { listOf(it.title, it.artist, it.album, it.albumArtist) }
+    val albums = c.library.albums().filtered { listOf(it.album, it.albumArtist) }
+    val artists = c.library.artists().filtered { listOf(it.name) }
+    val folders = c.library.folders().filtered { listOf(it.folder, it.sourceName) }
     val scanState = c.scanner.state
 }
 
