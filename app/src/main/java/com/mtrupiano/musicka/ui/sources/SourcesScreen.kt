@@ -1,6 +1,5 @@
 package com.mtrupiano.musicka.ui.sources
 
-import android.Manifest
 import android.content.pm.PackageManager
 import android.text.format.DateUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -126,7 +125,7 @@ fun SourcesScreen(vm: SourcesViewModel) {
                         onRemove = { confirmRemove = s },
                         onEdit = { editSmb = s },
                         onTrustNetwork = {
-                            withPermissions(LOCAL_NETWORK_AND_LOCATION) {
+                            withPermissions(LOCAL_NETWORK) {
                                 scope.launch {
                                     val label = vm.trustCurrentNetwork(s)
                                     snackbar.showSnackbar(label?.let { "${s.name} will sign in on $it" } ?: "Connect to Wi-Fi or Ethernet first")
@@ -161,13 +160,6 @@ fun SourcesScreen(vm: SourcesViewModel) {
 
 /** Permissions needed to reach a share on the local network (Android 17+). */
 private val LOCAL_NETWORK = arrayOf(LocalNetworkPermission.PERMISSION)
-
-/**
- * Local network access plus location. Android only reveals the Wi-Fi name used to tie SMB credentials
- * to a network when location is granted; NetworkIdentity falls back to a weaker fingerprint otherwise.
- */
-private val LOCAL_NETWORK_AND_LOCATION = LOCAL_NETWORK +
-    arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
 
 /**
  * Returns a function that asks for any of the given permissions not yet granted, then runs the action
@@ -331,7 +323,7 @@ private fun SmbDialog(
                 }
                 if (user.isNotBlank() && existing?.trustedNetwork == null) {
                     Text(
-                        "To protect your password, Musicka will only sign in to this share on the network you're connected to now. Android asks for location access so the app can read the Wi-Fi name.",
+                        "To protect your password, Musicka will only sign in to this share on the network you're connected to now.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -345,9 +337,7 @@ private fun SmbDialog(
                     if (existing == null) vm.addSmb(name.trim(), loc, creds()) else vm.updateSmb(existing, name.trim(), loc, creds())
                     onDismiss()
                 }
-                // Location is only needed when the share is about to be tied to the current network.
-                val capturesNetwork = user.isNotBlank() && existing?.trustedNetwork == null
-                withPermissions(if (capturesNetwork) LOCAL_NETWORK_AND_LOCATION else LOCAL_NETWORK, save)
+                withPermissions(LOCAL_NETWORK, save)
             }) { Text(if (existing == null) "Add & scan" else "Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },

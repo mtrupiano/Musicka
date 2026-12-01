@@ -23,8 +23,8 @@ class SmbConnectionManagerTest {
         assumeTrue("local SMB test server not running on :4445", up)
     }
 
-    private fun creds(password: String, trusted: String? = "home", unavailable: Boolean = false) =
-        SmbCredentials("tester", password, null, passwordUnavailable = unavailable, trustedNetwork = trusted)
+    private fun creds(password: String, trusted: String? = "home", unavailable: Boolean = false, pin: String? = null) =
+        SmbCredentials("tester", password, null, passwordUnavailable = unavailable, trustedNetwork = trusted, serverIdentity = pin)
 
     @Test
     fun rejectedLoginIsNotRetried() {
@@ -79,5 +79,31 @@ class SmbConnectionManagerTest {
     fun goodCredentialsOnTrustedNetworkWork() {
         val manager = SmbConnectionManager({ creds("secret123") }, { null })
         manager.share(location).list("Music")
+    }
+
+    @Test
+    fun firstSignInPinsTheServerAndThePinIsAccepted() {
+        var pinned: ServerIdentity? = null
+        SmbConnectionManager({ creds("secret123") }, { null }, pinServerIdentity = { _, id -> pinned = id })
+            .share(location).list("")
+        val id = requireNotNull(pinned) { "server identity wasn't recorded" }
+
+        var pinnedAgain = false
+        SmbConnectionManager({ creds("secret123", pin = id.id) }, { null }, pinServerIdentity = { _, _ -> pinnedAgain = true })
+            .share(location).list("")
+        assertTrue("an already-pinned share shouldn't be re-pinned", !pinnedAgain)
+    }
+
+    @Test
+    fun differentServerIdentityIsRefusedAndNotRetried() {
+        val manager = SmbConnectionManager({ creds("secret123", pin = "other|nas|||") }, { null })
+        val e = runCatching { manager.withRetry(location) { it.list("") } }.exceptionOrNull()
+        assertTrue("expected SmbNetworkBlockedException, got $e", e is SmbNetworkBlockedException)
+    }
+
+    @Test
+    fun testingIgnoresAStalePin() {
+        val manager = SmbConnectionManager({ creds("secret123", pin = "other|nas|||") }, { null })
+        manager.test(location, creds("secret123"))
     }
 }

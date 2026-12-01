@@ -13,6 +13,7 @@ import com.mtrupiano.musicka.data.security.CredentialCipher
 import com.mtrupiano.musicka.data.smb.SmbConnectionManager
 import com.mtrupiano.musicka.data.smb.SmbCredentials
 import com.mtrupiano.musicka.data.smb.SmbLocation
+import com.mtrupiano.musicka.data.smb.ServerIdentity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.runBlocking
@@ -127,7 +128,8 @@ class SourceRepository(
     /**
      * Saves changes to an SMB source. A blank password keeps the stored one; clearing the username makes
      * the share a guest share and drops the password. The trusted network is kept, or captured now if
-     * the share has none yet. Returns true when the share's location changed, so it needs a rescan.
+     * the share has none yet. Changing the server drops its pinned identity so the next sign-in re-pins.
+     * Returns true when the share's location changed, so it needs a rescan.
      */
     suspend fun updateSmb(source: SourceEntity, name: String, location: SmbLocation, creds: SmbCredentials): Boolean =
         withContext(Dispatchers.IO) {
@@ -148,6 +150,9 @@ class SourceRepository(
                     encryptedPassword = encryptedPassword,
                     trustedNetwork = current?.id ?: source.trustedNetwork,
                     trustedNetworkLabel = current?.label ?: source.trustedNetworkLabel,
+                    serverIdentity = source.serverIdentity.takeIf {
+                        username != null && oldLocation.host.equals(location.host, ignoreCase = true) && oldLocation.port == location.port
+                    },
                 )
             )
             listOf(oldLocation, location).forEach {
@@ -162,10 +167,14 @@ class SourceRepository(
         source.encryptedPassword?.let { runCatching { CredentialCipher.decrypt(it) }.getOrNull() }
     }
 
-    /** Re-binds an SMB source to the current network. Returns the network's label, or null if not on Wi-Fi/Ethernet. */
+    /**
+     * Re-binds an SMB source to the current network and forgets its pinned server identity, so the next
+     * sign-in (on this network) pins whatever server answers. Returns the network's label, or null if not
+     * on Wi-Fi/Ethernet.
+     */
     suspend fun trustCurrentNetwork(source: SourceEntity): String? = withContext(Dispatchers.IO) {
         val current = network.refreshAndGet() ?: return@withContext null
-        dao.update(source.copy(trustedNetwork = current.id, trustedNetworkLabel = current.label))
+        dao.update(source.copy(trustedNetwork = current.id, trustedNetworkLabel = current.label, serverIdentity = null))
         val location = SmbLocation.parse(source.uri)
         smb.invalidate(location)
         smb.clearAuthFailures(location)
@@ -201,7 +210,15 @@ class SourceRepository(
                     // Never fall back to an empty password: that's a guaranteed failed login.
                     passwordUnavailable = s.encryptedPassword != null && password == null,
                     trustedNetwork = s.trustedNetwork,
+                    serverIdentity = s.serverIdentity,
                 )
             }
+    }
+
+    /** Pins [identity] to the share at [location] if it has none yet. Called from the SMB layer's threads. */
+    fun pinServerIdentityBlocking(location: SmbLocation, identity: ServerIdentity) = runBlocking(Dispatchers.IO) {
+        dao.getSmbSources()
+            .filter { it.serverIdentity == null && runCatching { SmbLocation.parse(it.uri).sameShareAs(location) }.getOrDefault(false) }
+            .forEach { dao.update(it.copy(serverIdentity = identity.id)) }
     }
 }

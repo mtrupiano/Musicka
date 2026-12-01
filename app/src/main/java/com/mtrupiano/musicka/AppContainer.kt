@@ -31,6 +31,7 @@ class AppContainer(app: Application) {
         credentialsFor = { location -> sources.credentialsBlocking(location) },
         networkGuard = { creds -> network.check(creds.trustedNetwork) },
         localNetworkAllowed = { LocalNetworkPermission.granted(app) },
+        pinServerIdentity = { location, identity -> sources.pinServerIdentityBlocking(location, identity) },
     )
     val sources = SourceRepository(app, database, smb, network)
     val library = LibraryRepository(database)

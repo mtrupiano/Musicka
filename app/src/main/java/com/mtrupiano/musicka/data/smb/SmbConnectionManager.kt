@@ -10,6 +10,7 @@ import com.hierynomus.security.bc.BCSecurityProvider
 import com.hierynomus.smbj.SMBClient
 import com.hierynomus.smbj.SmbConfig
 import com.hierynomus.smbj.auth.AuthenticationContext
+import com.hierynomus.smbj.common.SMBRuntimeException
 import com.hierynomus.smbj.connection.Connection
 import com.hierynomus.smbj.share.DiskShare
 import com.hierynomus.smbj.share.File
@@ -31,6 +32,8 @@ class SmbNetworkBlockedException(message: String) : IOException(message)
  * Safety rules:
  * - Only shares that match a configured source are contacted ([credentialsFor] returns null otherwise).
  * - Credentials are only sent while [networkGuard] approves the current network.
+ * - The server's NTLM identity is pinned on first sign-in; a server reporting a different identity is
+ *   refused before the password-derived response is sent (see [PinningNtlmAuthenticator]).
  * - After the server rejects a login, no further attempts are made with the same credentials until the
  *   user tests or re-adds the share, so a stale password can't trigger an account lockout.
  */
@@ -41,6 +44,8 @@ class SmbConnectionManager(
     private val networkGuard: (SmbCredentials) -> String?,
     /** Whether the app may reach devices on the local network (Android 17's ACCESS_LOCAL_NETWORK). */
     private val localNetworkAllowed: () -> Boolean = { true },
+    /** Persists a server identity seen on the first sign-in to a share that had none pinned. */
+    private val pinServerIdentity: (SmbLocation, ServerIdentity) -> Unit = { _, _ -> },
 ) {
     private val client = SMBClient(
         SmbConfig.builder()
@@ -50,6 +55,7 @@ class SmbConnectionManager(
             .withTimeout(30, TimeUnit.SECONDS)
             .withSoTimeout(60, TimeUnit.SECONDS)
             .withReadBufferSize(1 shl 20)
+            .withAuthenticators(PinningNtlmAuthenticator.Factory())
             .build()
     )
 
@@ -90,7 +96,14 @@ class SmbConnectionManager(
                 val auth = if (creds.username.isNullOrBlank()) {
                     AuthenticationContext.guest()
                 } else {
-                    AuthenticationContext(creds.username, (creds.password ?: "").toCharArray(), creds.domain?.ifBlank { null })
+                    PinnedAuthContext(
+                        creds.username,
+                        (creds.password ?: "").toCharArray(),
+                        creds.domain?.ifBlank { null },
+                        // A user testing credentials right now is vouching for the server, so don't enforce the pin.
+                        expected = if (explicit == null) creds.serverIdentity else null,
+                        host = location.host,
+                    )
                 }
                 val session = try {
                     connection.authenticate(auth)
@@ -98,6 +111,13 @@ class SmbConnectionManager(
                     val message = "Sign-in to ${location.host} was rejected (${e.status}). Check the username and password, then test the share again in Sources."
                     authFailures[failureKey(location, creds)] = message
                     throw SmbAuthException(message, e)
+                } catch (e: SMBRuntimeException) {
+                    val mismatch = generateSequence<Throwable>(e) { it.cause }.filterIsInstance<ServerIdentityMismatchException>().firstOrNull()
+                    if (mismatch != null) throw SmbNetworkBlockedException(mismatch.message.orEmpty())
+                    throw e
+                }
+                if (auth is PinnedAuthContext && explicit == null && creds.serverIdentity == null) {
+                    auth.observed?.let { pinServerIdentity(location, it) }
                 }
                 val share = session.connectShare(location.share) as? DiskShare
                     ?: throw IOException("'${location.share}' is not a disk share")

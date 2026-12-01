@@ -27,6 +27,8 @@ data class SourceEntity(
     /** SMB only: [com.mtrupiano.musicka.data.NetworkIdentity] ID of the network credentials may be sent on. */
     val trustedNetwork: String? = null,
     val trustedNetworkLabel: String? = null,
+    /** SMB only: [com.mtrupiano.musicka.data.smb.ServerIdentity.id] pinned on first sign-in. */
+    val serverIdentity: String? = null,
 )
 
 @Entity(
