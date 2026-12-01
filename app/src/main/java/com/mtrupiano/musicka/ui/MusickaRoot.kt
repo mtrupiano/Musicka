@@ -121,7 +121,12 @@ fun MusickaRoot(container: AppContainer) {
                                 val selected = tab.route == lastTab
                                 NavigationBarItem(
                                     selected = selected,
-                                    onClick = { nav.navigateToTab(tab.route) },
+                                    onClick = {
+                                        // Re-tapping the current tab returns to its root (e.g. Album → Library),
+                                        // keeping the root's own state such as the selected library tab.
+                                        if (selected && nav.popBackStack(tab.route, inclusive = false)) return@NavigationBarItem
+                                        nav.navigateToTab(tab.route)
+                                    },
                                     icon = { Icon(tab.icon, contentDescription = null) },
                                     label = { Text(tab.label) },
                                 )
