@@ -158,8 +158,8 @@ fun SourcesScreen(vm: SourcesViewModel) {
     }
 }
 
-/** Permissions needed to reach a share on the local network (Android 17+). */
-private val LOCAL_NETWORK = arrayOf(LocalNetworkPermission.PERMISSION)
+/** Permissions needed to reach a share on the local network (empty before Android 17). */
+private val LOCAL_NETWORK = LocalNetworkPermission.toRequest
 
 /**
  * Returns a function that asks for any of the given permissions not yet granted, then runs the action

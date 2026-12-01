@@ -49,7 +49,7 @@ class MainActivity : ComponentActivity() {
         val needed = buildList {
             add(Manifest.permission.READ_MEDIA_AUDIO)
             add(Manifest.permission.POST_NOTIFICATIONS)
-            if (hasShares) add(LocalNetworkPermission.PERMISSION)
+            if (hasShares) addAll(LocalNetworkPermission.toRequest)
         }.filter { ContextCompat.checkSelfPermission(this@MainActivity, it) != PackageManager.PERMISSION_GRANTED }
         if (needed.isNotEmpty()) permissions.launch(needed.toTypedArray())
         if (Manifest.permission.READ_MEDIA_AUDIO !in needed) onAudioPermissionGranted()

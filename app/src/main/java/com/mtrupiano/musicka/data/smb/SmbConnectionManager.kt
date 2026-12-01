@@ -23,7 +23,7 @@ import java.util.concurrent.TimeUnit
 class SmbAuthException(message: String, cause: Throwable? = null) : IOException(message, cause)
 
 /** Connecting was refused locally because the device isn't on the share's trusted network. */
-class SmbNetworkBlockedException(message: String) : IOException(message)
+class SmbNetworkBlockedException(message: String, cause: Throwable? = null) : IOException(message, cause)
 
 /**
  * Pools authenticated SMB share connections. Thread-safe; a single SMB2/3 connection multiplexes
@@ -126,7 +126,7 @@ class SmbConnectionManager(
             } catch (e: Exception) {
                 runCatching { connection?.close() }
                 if (connection == null && !localNetworkAllowed()) {
-                    throw SmbNetworkBlockedException(LOCAL_NETWORK_DENIED)
+                    throw SmbNetworkBlockedException(LOCAL_NETWORK_DENIED, e)
                 }
                 throw e as? IOException
                     ?: IOException("SMB connection to ${location.host}/${location.share} failed: ${e.message}", e)
