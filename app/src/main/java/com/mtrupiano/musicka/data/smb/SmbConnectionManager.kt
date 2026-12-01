@@ -39,6 +39,8 @@ class SmbConnectionManager(
     private val credentialsFor: (SmbLocation) -> SmbCredentials?,
     /** Returns a user-facing reason to refuse connecting with these credentials, or null to allow. */
     private val networkGuard: (SmbCredentials) -> String?,
+    /** Whether the app may reach devices on the local network (Android 17's ACCESS_LOCAL_NETWORK). */
+    private val localNetworkAllowed: () -> Boolean = { true },
 ) {
     private val client = SMBClient(
         SmbConfig.builder()
@@ -103,6 +105,9 @@ class SmbConnectionManager(
                 return share
             } catch (e: Exception) {
                 runCatching { connection?.close() }
+                if (connection == null && !localNetworkAllowed()) {
+                    throw SmbNetworkBlockedException(LOCAL_NETWORK_DENIED)
+                }
                 throw e as? IOException
                     ?: IOException("SMB connection to ${location.host}/${location.share} failed: ${e.message}", e)
             }
@@ -171,3 +176,6 @@ class SmbConnectionManager(
         share.list(location.smbPath)
     }
 }
+
+const val LOCAL_NETWORK_DENIED =
+    "Musicka isn't allowed to reach devices on your local network. Allow \"Nearby devices\" for Musicka in Settings › Apps, then try again."

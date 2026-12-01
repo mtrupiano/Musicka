@@ -2,6 +2,7 @@ package com.mtrupiano.musicka
 
 import android.app.Application
 import com.mtrupiano.musicka.data.LibraryRepository
+import com.mtrupiano.musicka.data.LocalNetworkPermission
 import com.mtrupiano.musicka.data.NetworkIdentity
 import com.mtrupiano.musicka.data.PlaylistRepository
 import com.mtrupiano.musicka.data.SettingsRepository
@@ -29,6 +30,7 @@ class AppContainer(app: Application) {
     val smb: SmbConnectionManager = SmbConnectionManager(
         credentialsFor = { location -> sources.credentialsBlocking(location) },
         networkGuard = { creds -> network.check(creds.trustedNetwork) },
+        localNetworkAllowed = { LocalNetworkPermission.granted(app) },
     )
     val sources = SourceRepository(app, database, smb, network)
     val library = LibraryRepository(database)

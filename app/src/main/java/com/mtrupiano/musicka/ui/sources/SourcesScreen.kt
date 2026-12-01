@@ -60,6 +60,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mtrupiano.musicka.data.LocalNetworkPermission
 import com.mtrupiano.musicka.data.db.SourceEntity
 import com.mtrupiano.musicka.data.db.SourceType
 import com.mtrupiano.musicka.data.smb.SmbCredentials
@@ -81,7 +82,7 @@ fun SourcesScreen(vm: SourcesViewModel) {
     }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val withLocation = rememberLocationGate()
+    val withPermissions = rememberPermissionGate()
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
@@ -89,7 +90,7 @@ fun SourcesScreen(vm: SourcesViewModel) {
             TopAppBar(
                 title = { Text("Sources") },
                 actions = {
-                    IconButton(onClick = { vm.rescanAll() }, enabled = !scan.running) { Icon(Icons.Filled.Refresh, "Rescan all") }
+                    IconButton(onClick = { if (sources?.any { it.type == SourceType.SMB } == true) withPermissions(LOCAL_NETWORK) { vm.rescanAll() } else vm.rescanAll() }, enabled = !scan.running) { Icon(Icons.Filled.Refresh, "Rescan all") }
                 },
             )
         },
@@ -118,11 +119,11 @@ fun SourcesScreen(vm: SourcesViewModel) {
                     SourceRow(
                         s,
                         scanning = scan.running && scan.sourceName == s.name,
-                        onRescan = { vm.rescan(s) },
+                        onRescan = { if (s.type == SourceType.SMB) withPermissions(LOCAL_NETWORK) { vm.rescan(s) } else vm.rescan(s) },
                         onToggle = { vm.setEnabled(s, it) },
                         onRemove = { confirmRemove = s },
                         onTrustNetwork = {
-                            withLocation {
+                            withPermissions(LOCAL_NETWORK_AND_LOCATION) {
                                 scope.launch {
                                     val label = vm.trustCurrentNetwork(s)
                                     snackbar.showSnackbar(label?.let { "${s.name} will sign in on $it" } ?: "Connect to Wi-Fi or Ethernet first")
@@ -142,7 +143,7 @@ fun SourcesScreen(vm: SourcesViewModel) {
         }
     }
 
-    if (addSmb) AddSmbDialog(vm, withLocation, onDismiss = { addSmb = false })
+    if (addSmb) AddSmbDialog(vm, withPermissions, onDismiss = { addSmb = false })
     confirmRemove?.let { s ->
         AlertDialog(
             onDismissRequest = { confirmRemove = null },
@@ -154,26 +155,35 @@ fun SourcesScreen(vm: SourcesViewModel) {
     }
 }
 
+/** Permissions needed to reach a share on the local network (Android 17+). */
+private val LOCAL_NETWORK = arrayOf(LocalNetworkPermission.PERMISSION)
+
 /**
- * Runs an action after asking for location permission, which Android requires before it reveals the
- * Wi-Fi network name used to tie SMB credentials to a network. The action runs even if it's denied;
- * NetworkIdentity then falls back to a weaker network fingerprint.
+ * Local network access plus location. Android only reveals the Wi-Fi name used to tie SMB credentials
+ * to a network when location is granted; NetworkIdentity falls back to a weaker fingerprint otherwise.
+ */
+private val LOCAL_NETWORK_AND_LOCATION = LOCAL_NETWORK +
+    arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+
+/**
+ * Returns a function that asks for any of the given permissions not yet granted, then runs the action
+ * whether or not they were granted, so a denial surfaces as a clear connection error instead of nothing.
  */
 @Composable
-private fun rememberLocationGate(): (() -> Unit) -> Unit {
+private fun rememberPermissionGate(): (Array<String>, () -> Unit) -> Unit {
     val context = LocalContext.current
     var pending by remember { mutableStateOf<(() -> Unit)?>(null) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         pending?.invoke()
         pending = null
     }
-    return { action ->
-        val granted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        if (granted) {
+    return { permissions, action ->
+        val missing = permissions.filter { ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isEmpty()) {
             action()
         } else {
             pending = action
-            launcher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+            launcher.launch(missing.toTypedArray())
         }
     }
 }
@@ -240,7 +250,7 @@ private fun SourceRow(
 }
 
 @Composable
-private fun AddSmbDialog(vm: SourcesViewModel, withLocation: (() -> Unit) -> Unit, onDismiss: () -> Unit) {
+private fun AddSmbDialog(vm: SourcesViewModel, withPermissions: (Array<String>, () -> Unit) -> Unit, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf("") }
     var host by remember { mutableStateOf("") }
@@ -284,10 +294,12 @@ private fun AddSmbDialog(vm: SourcesViewModel, withLocation: (() -> Unit) -> Uni
                         val loc = location() ?: return@TextButton
                         testing = true
                         status = null
-                        scope.launch {
-                            val result = vm.testSmb(loc, creds())
-                            status = result.fold({ true to "Connected" }, { false to (it.message ?: it.toString()) })
-                            testing = false
+                        withPermissions(LOCAL_NETWORK) {
+                            scope.launch {
+                                val result = vm.testSmb(loc, creds())
+                                status = result.fold({ true to "Connected" }, { false to (it.message ?: it.toString()) })
+                                testing = false
+                            }
                         }
                     }) { Text("Test connection") }
                     if (testing) CircularProgressIndicator(Modifier.padding(start = 8.dp))
@@ -311,7 +323,7 @@ private fun AddSmbDialog(vm: SourcesViewModel, withLocation: (() -> Unit) -> Uni
                     vm.addSmb(name.trim(), loc, creds())
                     onDismiss()
                 }
-                if (user.isNotBlank()) withLocation(add) else add()
+                withPermissions(if (user.isNotBlank()) LOCAL_NETWORK_AND_LOCATION else LOCAL_NETWORK, add)
             }) { Text("Add & scan") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },

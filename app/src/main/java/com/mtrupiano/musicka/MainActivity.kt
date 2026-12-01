@@ -3,6 +3,7 @@ package com.mtrupiano.musicka
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
+import com.mtrupiano.musicka.data.LocalNetworkPermission
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -42,9 +43,14 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
-    private fun requestPermissionsOrScan() {
-        val needed = listOf(Manifest.permission.READ_MEDIA_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
-            .filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
+    private fun requestPermissionsOrScan() = lifecycleScope.launch {
+        // Existing network shares can't be played on Android 17+ without local network access.
+        val hasShares = container.database.sourceDao().getSmbSources().isNotEmpty()
+        val needed = buildList {
+            add(Manifest.permission.READ_MEDIA_AUDIO)
+            add(Manifest.permission.POST_NOTIFICATIONS)
+            if (hasShares) add(LocalNetworkPermission.PERMISSION)
+        }.filter { ContextCompat.checkSelfPermission(this@MainActivity, it) != PackageManager.PERMISSION_GRANTED }
         if (needed.isNotEmpty()) permissions.launch(needed.toTypedArray())
         if (Manifest.permission.READ_MEDIA_AUDIO !in needed) onAudioPermissionGranted()
     }
