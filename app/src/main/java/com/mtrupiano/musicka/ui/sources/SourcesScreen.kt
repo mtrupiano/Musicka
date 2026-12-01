@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MoreVert
@@ -76,6 +77,7 @@ fun SourcesScreen(vm: SourcesViewModel) {
     val scan by vm.scanState.collectAsStateWithLifecycle()
     var addMenu by remember { mutableStateOf(false) }
     var addSmb by remember { mutableStateOf(false) }
+    var editSmb by remember { mutableStateOf<SourceEntity?>(null) }
     var confirmRemove by remember { mutableStateOf<SourceEntity?>(null) }
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         uri?.let(vm::addFolder)
@@ -122,6 +124,7 @@ fun SourcesScreen(vm: SourcesViewModel) {
                         onRescan = { if (s.type == SourceType.SMB) withPermissions(LOCAL_NETWORK) { vm.rescan(s) } else vm.rescan(s) },
                         onToggle = { vm.setEnabled(s, it) },
                         onRemove = { confirmRemove = s },
+                        onEdit = { editSmb = s },
                         onTrustNetwork = {
                             withPermissions(LOCAL_NETWORK_AND_LOCATION) {
                                 scope.launch {
@@ -143,7 +146,8 @@ fun SourcesScreen(vm: SourcesViewModel) {
         }
     }
 
-    if (addSmb) AddSmbDialog(vm, withPermissions, onDismiss = { addSmb = false })
+    if (addSmb) SmbDialog(vm, withPermissions, existing = null, onDismiss = { addSmb = false })
+    editSmb?.let { SmbDialog(vm, withPermissions, existing = it, onDismiss = { editSmb = null }) }
     confirmRemove?.let { s ->
         AlertDialog(
             onDismissRequest = { confirmRemove = null },
@@ -195,6 +199,7 @@ private fun SourceRow(
     onRescan: () -> Unit,
     onToggle: (Boolean) -> Unit,
     onRemove: () -> Unit,
+    onEdit: () -> Unit,
     onTrustNetwork: () -> Unit,
 ) {
     val needsTrust = s.type == SourceType.SMB && !s.username.isNullOrBlank()
@@ -237,6 +242,9 @@ private fun SourceRow(
                         IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
                         DropdownMenu(menu, { menu = false }) {
                             DropdownMenuItem(text = { Text("Rescan") }, leadingIcon = { Icon(Icons.Filled.Refresh, null) }, onClick = { menu = false; onRescan() })
+                            if (s.type == SourceType.SMB) {
+                                DropdownMenuItem(text = { Text("Edit") }, leadingIcon = { Icon(Icons.Filled.Edit, null) }, enabled = !scanning, onClick = { menu = false; onEdit() })
+                            }
                             if (needsTrust) {
                                 DropdownMenuItem(text = { Text("Trust current network") }, leadingIcon = { Icon(Icons.Filled.Wifi, null) }, onClick = { menu = false; onTrustNetwork() })
                             }
@@ -250,16 +258,23 @@ private fun SourceRow(
 }
 
 @Composable
-private fun AddSmbDialog(vm: SourcesViewModel, withPermissions: (Array<String>, () -> Unit) -> Unit, onDismiss: () -> Unit) {
+private fun SmbDialog(
+    vm: SourcesViewModel,
+    withPermissions: (Array<String>, () -> Unit) -> Unit,
+    /** The share being edited, or null to add a new one. */
+    existing: SourceEntity?,
+    onDismiss: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
-    var name by remember { mutableStateOf("") }
-    var host by remember { mutableStateOf("") }
-    var port by remember { mutableStateOf("445") }
-    var share by remember { mutableStateOf("") }
-    var path by remember { mutableStateOf("") }
-    var user by remember { mutableStateOf("") }
+    val original = remember(existing) { existing?.let { runCatching { SmbLocation.parse(it.uri) }.getOrNull() } }
+    var name by remember { mutableStateOf(existing?.name.orEmpty()) }
+    var host by remember { mutableStateOf(original?.host.orEmpty()) }
+    var port by remember { mutableStateOf((original?.port ?: SmbLocation.DEFAULT_PORT).toString()) }
+    var share by remember { mutableStateOf(original?.share.orEmpty()) }
+    var path by remember { mutableStateOf(original?.path.orEmpty()) }
+    var user by remember { mutableStateOf(existing?.username.orEmpty()) }
     var password by remember { mutableStateOf("") }
-    var domain by remember { mutableStateOf("") }
+    var domain by remember { mutableStateOf(existing?.domain.orEmpty()) }
     var testing by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
 
@@ -276,7 +291,7 @@ private fun AddSmbDialog(vm: SourcesViewModel, withPermissions: (Array<String>, 
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add network share") },
+        title = { Text(if (existing == null) "Add network share" else "Edit network share") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(host, { host = it; status = null }, label = { Text("Server (hostname or IP)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -286,7 +301,7 @@ private fun AddSmbDialog(vm: SourcesViewModel, withPermissions: (Array<String>, 
                 }
                 OutlinedTextField(path, { path = it; status = null }, label = { Text("Folder in share (optional)") }, placeholder = { Text("Music/FLAC") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(user, { user = it; status = null }, label = { Text("Username (blank for guest)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(password, { password = it; status = null }, label = { Text("Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(password, { password = it; status = null }, label = { Text(if (existing?.encryptedPassword != null && user == existing.username) "Password (blank keeps current)" else "Password") }, singleLine = true, visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(domain, { domain = it }, label = { Text("Domain / workgroup (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(name, { name = it }, label = { Text("Display name (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -296,7 +311,7 @@ private fun AddSmbDialog(vm: SourcesViewModel, withPermissions: (Array<String>, 
                         status = null
                         withPermissions(LOCAL_NETWORK) {
                             scope.launch {
-                                val result = vm.testSmb(loc, creds())
+                                val result = vm.testSmb(loc, creds(), editing = existing?.takeIf { user == it.username })
                                 status = result.fold({ true to "Connected" }, { false to (it.message ?: it.toString()) })
                                 testing = false
                             }
@@ -307,7 +322,14 @@ private fun AddSmbDialog(vm: SourcesViewModel, withPermissions: (Array<String>, 
                 status?.let { (ok, msg) ->
                     Text(msg, color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 }
-                if (user.isNotBlank()) {
+                if (original != null && location()?.let { it != original } == true) {
+                    Text(
+                        "Changing the server, share or folder rescans this source. Tracks that aren't found at the new location are removed from the library and playlists.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                if (user.isNotBlank() && existing?.trustedNetwork == null) {
                     Text(
                         "To protect your password, Musicka will only sign in to this share on the network you're connected to now. Android asks for location access so the app can read the Wi-Fi name.",
                         style = MaterialTheme.typography.bodySmall,
@@ -319,12 +341,14 @@ private fun AddSmbDialog(vm: SourcesViewModel, withPermissions: (Array<String>, 
         confirmButton = {
             TextButton(enabled = location() != null, onClick = {
                 val loc = location() ?: return@TextButton
-                val add = {
-                    vm.addSmb(name.trim(), loc, creds())
+                val save = {
+                    if (existing == null) vm.addSmb(name.trim(), loc, creds()) else vm.updateSmb(existing, name.trim(), loc, creds())
                     onDismiss()
                 }
-                withPermissions(if (user.isNotBlank()) LOCAL_NETWORK_AND_LOCATION else LOCAL_NETWORK, add)
-            }) { Text("Add & scan") }
+                // Location is only needed when the share is about to be tied to the current network.
+                val capturesNetwork = user.isNotBlank() && existing?.trustedNetwork == null
+                withPermissions(if (capturesNetwork) LOCAL_NETWORK_AND_LOCATION else LOCAL_NETWORK, save)
+            }) { Text(if (existing == null) "Add & scan" else "Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )

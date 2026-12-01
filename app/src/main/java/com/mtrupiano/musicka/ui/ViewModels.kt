@@ -115,8 +115,17 @@ class SourcesViewModel(private val c: AppContainer) : ViewModel() {
         c.sources.ensureMediaStoreSource()?.let { c.scanner.scan(it) }
     }
 
-    suspend fun testSmb(location: SmbLocation, creds: SmbCredentials): Result<Unit> =
-        runCatching { c.sources.testSmb(location, creds) }
+    /** Tests a share. When editing, a blank password means "use the stored one". */
+    suspend fun testSmb(location: SmbLocation, creds: SmbCredentials, editing: SourceEntity? = null): Result<Unit> = runCatching {
+        val effective = if (editing != null && creds.password.isNullOrEmpty() && !creds.username.isNullOrBlank()) {
+            creds.copy(password = c.sources.storedPassword(editing))
+        } else creds
+        c.sources.testSmb(location, effective)
+    }
+
+    fun updateSmb(source: SourceEntity, name: String, location: SmbLocation, creds: SmbCredentials) = viewModelScope.launch {
+        if (c.sources.updateSmb(source, name, location, creds)) c.scanner.scan(source.id)
+    }
 
     fun addSmb(name: String, location: SmbLocation, creds: SmbCredentials) = viewModelScope.launch {
         val id = c.sources.addSmb(name, location, creds)

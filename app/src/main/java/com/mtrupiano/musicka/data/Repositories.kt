@@ -124,6 +124,44 @@ class SourceRepository(
         )
     }
 
+    /**
+     * Saves changes to an SMB source. A blank password keeps the stored one; clearing the username makes
+     * the share a guest share and drops the password. The trusted network is kept, or captured now if
+     * the share has none yet. Returns true when the share's location changed, so it needs a rescan.
+     */
+    suspend fun updateSmb(source: SourceEntity, name: String, location: SmbLocation, creds: SmbCredentials): Boolean =
+        withContext(Dispatchers.IO) {
+            val oldLocation = SmbLocation.parse(source.uri)
+            val username = creds.username?.ifBlank { null }
+            val encryptedPassword = when {
+                username == null -> null
+                !creds.password.isNullOrEmpty() -> CredentialCipher.encrypt(creds.password)
+                else -> source.encryptedPassword
+            }
+            val current = if (username != null && source.trustedNetwork == null) network.refreshAndGet() else null
+            dao.update(
+                source.copy(
+                    name = name.ifBlank { "${location.host}/${location.share}" },
+                    uri = location.toString(),
+                    username = username,
+                    domain = creds.domain?.ifBlank { null },
+                    encryptedPassword = encryptedPassword,
+                    trustedNetwork = current?.id ?: source.trustedNetwork,
+                    trustedNetworkLabel = current?.label ?: source.trustedNetworkLabel,
+                )
+            )
+            listOf(oldLocation, location).forEach {
+                smb.invalidate(it)
+                smb.clearAuthFailures(it)
+            }
+            oldLocation != location
+        }
+
+    /** The stored password for an SMB source, or null if it has none or it can't be decrypted. */
+    suspend fun storedPassword(source: SourceEntity): String? = withContext(Dispatchers.IO) {
+        source.encryptedPassword?.let { runCatching { CredentialCipher.decrypt(it) }.getOrNull() }
+    }
+
     /** Re-binds an SMB source to the current network. Returns the network's label, or null if not on Wi-Fi/Ethernet. */
     suspend fun trustCurrentNetwork(source: SourceEntity): String? = withContext(Dispatchers.IO) {
         val current = network.refreshAndGet() ?: return@withContext null
