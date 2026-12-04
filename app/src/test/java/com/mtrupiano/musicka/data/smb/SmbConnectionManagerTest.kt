@@ -23,8 +23,8 @@ class SmbConnectionManagerTest {
         assumeTrue("local SMB test server not running on :4445", up)
     }
 
-    private fun creds(password: String, trusted: String? = "home", unavailable: Boolean = false, pin: String? = null) =
-        SmbCredentials("tester", password, null, passwordUnavailable = unavailable, trustedNetwork = trusted, serverIdentity = pin)
+    private fun creds(password: String, trusted: Set<String> = setOf("home"), unavailable: Boolean = false, pin: String? = null) =
+        SmbCredentials("tester", password, null, passwordUnavailable = unavailable, trustedNetworks = trusted, serverIdentity = pin)
 
     @Test
     fun rejectedLoginIsNotRetried() {

@@ -3,6 +3,7 @@ package com.mtrupiano.musicka.data.db
 import androidx.room.Dao
 import androidx.room.Delete
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
@@ -30,6 +31,25 @@ interface SourceDao {
 
     @Delete
     suspend fun delete(source: SourceEntity)
+
+    @Query("SELECT * FROM trusted_networks ORDER BY addedAt")
+    fun observeTrustedNetworks(): Flow<List<TrustedNetworkEntity>>
+
+    @Query("SELECT * FROM trusted_networks WHERE sourceId = :sourceId ORDER BY addedAt")
+    suspend fun trustedNetworks(sourceId: Long): List<TrustedNetworkEntity>
+
+    /** Re-trusting a network keeps its original position but refreshes its label. */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertTrustedNetwork(network: TrustedNetworkEntity): Long
+
+    @Query("UPDATE trusted_networks SET label = :label WHERE sourceId = :sourceId AND networkId = :networkId")
+    suspend fun relabelTrustedNetwork(sourceId: Long, networkId: String, label: String)
+
+    @Query("DELETE FROM trusted_networks WHERE sourceId = :sourceId AND networkId = :networkId")
+    suspend fun deleteTrustedNetwork(sourceId: Long, networkId: String)
+
+    @Query("DELETE FROM trusted_networks WHERE sourceId = :sourceId AND networkId LIKE :prefix || '%'")
+    suspend fun deleteTrustedNetworksWithPrefix(sourceId: Long, prefix: String)
 
     @Query("UPDATE sources SET lastScanAt = :at, lastScanError = :error, trackCount = (SELECT COUNT(*) FROM tracks WHERE sourceId = :id) WHERE id = :id")
     suspend fun markScanned(id: Long, at: Long, error: String?)

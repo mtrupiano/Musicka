@@ -152,7 +152,13 @@ class SourcesViewModel(private val c: AppContainer) : ViewModel() {
         c.scanner.scan(id)
     }
 
+    /** Each source's trusted networks, by source ID. */
+    val trustedNetworks = c.sources.trustedNetworks().map { all -> all.groupBy { it.sourceId } }.stateIn(this, emptyMap())
+
+    suspend fun currentNetwork() = c.sources.currentNetwork()
     suspend fun trustCurrentNetwork(source: SourceEntity): String? = c.sources.trustCurrentNetwork(source)
+    fun untrustNetwork(source: SourceEntity, networkId: String) = viewModelScope.launch { c.sources.untrustNetwork(source, networkId) }
+    fun forgetServerIdentity(source: SourceEntity) = viewModelScope.launch { c.sources.forgetServerIdentity(source) }
 
     fun rescan(source: SourceEntity) = c.scanner.scan(source.id)
     fun rescanAll() = c.scanner.scanAll()

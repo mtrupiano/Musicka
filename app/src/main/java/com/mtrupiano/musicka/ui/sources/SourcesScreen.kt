@@ -33,6 +33,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -46,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,8 +63,10 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.mtrupiano.musicka.data.LocalNetworkPermission
+import com.mtrupiano.musicka.data.NetworkIdentity
 import com.mtrupiano.musicka.data.db.SourceEntity
 import com.mtrupiano.musicka.data.db.SourceType
+import com.mtrupiano.musicka.data.db.TrustedNetworkEntity
 import com.mtrupiano.musicka.data.smb.SmbCredentials
 import com.mtrupiano.musicka.data.smb.SmbLocation
 import com.mtrupiano.musicka.ui.SourcesViewModel
@@ -74,10 +78,12 @@ import kotlinx.coroutines.launch
 fun SourcesScreen(vm: SourcesViewModel) {
     val sources by vm.sources.collectAsStateWithLifecycle()
     val scan by vm.scanState.collectAsStateWithLifecycle()
+    val trusted by vm.trustedNetworks.collectAsStateWithLifecycle()
     var addMenu by remember { mutableStateOf(false) }
     var addSmb by remember { mutableStateOf(false) }
     var editSmb by remember { mutableStateOf<SourceEntity?>(null) }
     var confirmRemove by remember { mutableStateOf<SourceEntity?>(null) }
+    var networksFor by remember { mutableStateOf<SourceEntity?>(null) }
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         uri?.let(vm::addFolder)
     }
@@ -119,19 +125,13 @@ fun SourcesScreen(vm: SourcesViewModel) {
                 items(list, key = { it.id }) { s ->
                     SourceRow(
                         s,
+                        networks = trusted[s.id].orEmpty(),
                         scanning = scan.running && scan.sourceName == s.name,
                         onRescan = { if (s.type == SourceType.SMB) withPermissions(LOCAL_NETWORK) { vm.rescan(s) } else vm.rescan(s) },
                         onToggle = { vm.setEnabled(s, it) },
                         onRemove = { confirmRemove = s },
                         onEdit = { editSmb = s },
-                        onTrustNetwork = {
-                            withPermissions(LOCAL_NETWORK) {
-                                scope.launch {
-                                    val label = vm.trustCurrentNetwork(s)
-                                    snackbar.showSnackbar(label?.let { "${s.name} will sign in on $it" } ?: "Connect to Wi-Fi or Ethernet first")
-                                }
-                            }
-                        },
+                        onTrustedNetworks = { networksFor = s },
                     )
                 }
                 if (list.isEmpty()) item {
@@ -145,8 +145,26 @@ fun SourcesScreen(vm: SourcesViewModel) {
         }
     }
 
-    if (addSmb) SmbDialog(vm, withPermissions, existing = null, onDismiss = { addSmb = false })
-    editSmb?.let { SmbDialog(vm, withPermissions, existing = it, onDismiss = { editSmb = null }) }
+    if (addSmb) SmbDialog(vm, withPermissions, existing = null, hasTrustedNetworks = false, onDismiss = { addSmb = false })
+    editSmb?.let { SmbDialog(vm, withPermissions, existing = it, hasTrustedNetworks = !trusted[it.id].isNullOrEmpty(), onDismiss = { editSmb = null }) }
+    networksFor?.let { selected ->
+        // Follow the live row so a forgotten server pin shows straight away.
+        val s = sources?.firstOrNull { it.id == selected.id } ?: selected
+        TrustedNetworksDialog(
+            source = s,
+            networks = trusted[s.id].orEmpty(),
+            vm = vm,
+            onTrustCurrent = {
+                withPermissions(LOCAL_NETWORK) {
+                    scope.launch {
+                        val label = vm.trustCurrentNetwork(s)
+                        snackbar.showSnackbar(label?.let { "${s.name} will also sign in on $it" } ?: "Connect to Wi-Fi, Ethernet or a VPN first")
+                    }
+                }
+            },
+            onDismiss = { networksFor = null },
+        )
+    }
     confirmRemove?.let { s ->
         AlertDialog(
             onDismissRequest = { confirmRemove = null },
@@ -187,12 +205,13 @@ private fun rememberPermissionGate(): (Array<String>, () -> Unit) -> Unit {
 @Composable
 private fun SourceRow(
     s: SourceEntity,
+    networks: List<TrustedNetworkEntity>,
     scanning: Boolean,
     onRescan: () -> Unit,
     onToggle: (Boolean) -> Unit,
     onRemove: () -> Unit,
     onEdit: () -> Unit,
-    onTrustNetwork: () -> Unit,
+    onTrustedNetworks: () -> Unit,
 ) {
     val needsTrust = s.type == SourceType.SMB && !s.username.isNullOrBlank()
     var menu by remember { mutableStateOf(false) }
@@ -217,8 +236,10 @@ private fun SourceRow(
                 Column {
                     Text(subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (needsTrust) {
-                        if (s.trustedNetworkLabel != null) {
-                            Text("Signs in only on ${s.trustedNetworkLabel}", style = MaterialTheme.typography.bodySmall)
+                        if (networks.isNotEmpty()) {
+                            val names = networks.map { it.label }
+                            val text = if (names.size <= 2) names.joinToString(" or ") else "${names.first()} and ${names.size - 1} other networks"
+                            Text("Signs in only on $text", style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         } else {
                             Text("Not tied to a network: won't sign in until you trust one", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                         }
@@ -238,7 +259,7 @@ private fun SourceRow(
                                 DropdownMenuItem(text = { Text("Edit") }, leadingIcon = { Icon(Icons.Filled.Edit, null) }, enabled = !scanning, onClick = { menu = false; onEdit() })
                             }
                             if (needsTrust) {
-                                DropdownMenuItem(text = { Text("Trust current network") }, leadingIcon = { Icon(Icons.Filled.Wifi, null) }, onClick = { menu = false; onTrustNetwork() })
+                                DropdownMenuItem(text = { Text("Trusted networks") }, leadingIcon = { Icon(Icons.Filled.Wifi, null) }, onClick = { menu = false; onTrustedNetworks() })
                             }
                             DropdownMenuItem(text = { Text("Remove") }, leadingIcon = { Icon(Icons.Filled.Delete, null) }, onClick = { menu = false; onRemove() })
                         }
@@ -255,6 +276,7 @@ private fun SmbDialog(
     withPermissions: (Array<String>, () -> Unit) -> Unit,
     /** The share being edited, or null to add a new one. */
     existing: SourceEntity?,
+    hasTrustedNetworks: Boolean,
     onDismiss: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -321,7 +343,7 @@ private fun SmbDialog(
                         color = MaterialTheme.colorScheme.error,
                     )
                 }
-                if (user.isNotBlank() && existing?.trustedNetwork == null) {
+                if (user.isNotBlank() && !hasTrustedNetworks) {
                     Text(
                         "To protect your password, Musicka will only sign in to this share on the network you're connected to now.",
                         style = MaterialTheme.typography.bodySmall,
@@ -341,5 +363,80 @@ private fun SmbDialog(
             }) { Text(if (existing == null) "Add & scan" else "Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/**
+ * The networks a share's password may be sent on. Adding another (say, a VPN back home) keeps the rest;
+ * the pinned server identity still has to match on every one of them.
+ */
+@Composable
+private fun TrustedNetworksDialog(
+    source: SourceEntity,
+    networks: List<TrustedNetworkEntity>,
+    vm: SourcesViewModel,
+    onTrustCurrent: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var current by remember { mutableStateOf<NetworkIdentity.Current?>(null) }
+    var checked by remember { mutableStateOf(false) }
+    // Re-read when the list changes, e.g. right after trusting the current network.
+    LaunchedEffect(networks) {
+        current = vm.currentNetwork()
+        checked = true
+    }
+    val currentTrusted = current?.let { c -> networks.any { it.networkId == c.id } } == true
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Trusted networks") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Musicka only sends this share's password on these networks. Add each network you reach it from, such as home Wi-Fi and a VPN back home. Only trust networks you control.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (networks.isEmpty()) {
+                    Text("None yet, so this share won't sign in.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                }
+                networks.forEach { n ->
+                    val legacy = n.networkId.startsWith(NetworkIdentity.LEGACY_SSID_PREFIX)
+                    val here = n.networkId == current?.id
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(n.label, style = MaterialTheme.typography.bodyMedium)
+                            when {
+                                here -> Text("Connected now", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                                legacy -> Text("From an older version; can't be checked any more", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                        IconButton(onClick = { vm.untrustNetwork(source, n.networkId) }) { Icon(Icons.Filled.Delete, "Stop trusting ${n.label}") }
+                    }
+                }
+                when {
+                    !checked -> {}
+                    current == null -> Text(
+                        "You're not on Wi-Fi, Ethernet or a VPN right now.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    !currentTrusted -> TextButton(onClick = onTrustCurrent) {
+                        Icon(Icons.Filled.Add, null)
+                        Text("Trust this network: ${current!!.label}", Modifier.padding(start = 8.dp))
+                    }
+                }
+                if (source.serverIdentity != null) {
+                    HorizontalDivider()
+                    Text(
+                        "This share's server identity is pinned. If you replaced or renamed the server, forget it and the next sign-in on a trusted network will pin the new one.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(onClick = { vm.forgetServerIdentity(source) }) { Text("Forget server") }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
     )
 }

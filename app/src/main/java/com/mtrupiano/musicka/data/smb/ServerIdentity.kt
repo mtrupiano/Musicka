@@ -74,7 +74,7 @@ class PinnedAuthContext(
             val who = identity?.label?.takeIf { it.isNotBlank() }?.let { "“$it”" } ?: "an unidentified server"
             throw ServerIdentityMismatchException(
                 "$host answered as $who, not the server this share was set up with, so Musicka didn't send the password. " +
-                    "If you replaced or renamed the server, choose “Trust current network” in Sources while on your home network."
+                    "If you replaced or renamed the server, open “Trusted networks” for this share in Sources and choose “Forget server”."
             )
         }
     }

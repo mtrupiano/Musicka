@@ -72,7 +72,9 @@ class NetworkIdentity(context: Context) {
         val wifi = nc.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
         val ethernet = nc.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
         val vpn = nc.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
-        if (!wifi && !ethernet && !vpn) return null // Cellular and others: never send share credentials.
+        // Cellular and others: never send share credentials. A VPN is allowed even over cellular, since
+        // only a VPN the user has trusted for this share (normally their own, back to home) will match.
+        if (!wifi && !ethernet && !vpn) return null
 
         val lp = link
         val gateways = lp?.routes.orEmpty().filter { it.isDefaultRoute }.mapNotNull { it.gateway?.hostAddress }.sorted()
@@ -88,26 +90,35 @@ class NetworkIdentity(context: Context) {
             "vpn" -> "VPN"
             "ethernet" -> "Ethernet"
             else -> "Wi-Fi"
-        } + (gateways.firstOrNull()?.let { " (gateway $it)" } ?: "")
+        } + when {
+            gateways.isNotEmpty() -> " (gateway ${gateways.first()})"
+            // VPNs often have no gateway; the routes they carry tell them apart instead.
+            subnets.isNotEmpty() -> " (${subnets.first()}${if (subnets.size > 1) " +${subnets.size - 1}" else ""})"
+            else -> ""
+        }
         return Current("net:$kind|gw=${gateways.joinToString(",")}|sub=${subnets.joinToString(",")}|dom=$domains", label)
     }
 
-    /** Null if credentials may be sent now for a share trusted on [trusted]; otherwise a user-facing reason. */
-    fun check(trusted: String?, trustedLabel: String? = null): String? {
-        val name = trustedLabel ?: "the network it was added on"
-        if (trusted == null) {
-            return "This share isn't tied to a network yet. In Sources, choose “Trust current network” while on your home network."
-        }
-        val cur = current() ?: return "Not on Wi-Fi or Ethernet. Musicka only signs in to network shares on $name."
-        if (cur.id == trusted) return null
-        if (trusted.startsWith(LEGACY_SSID_PREFIX)) {
-            return "Musicka no longer reads your Wi-Fi name. While on your home network, choose “Trust current network” for this share in Sources once."
-        }
-        return "Not on $name, so Musicka won't send this share's password. If this network is yours, choose “Trust current network” in Sources."
-    }
+    /** Null if credentials may be sent now for a share trusted on [trusted] (network IDs); otherwise a user-facing reason. */
+    fun check(trusted: Collection<String>): String? = decide(trusted, current())
 
-    private companion object {
+    companion object {
         /** Shares trusted by older versions stored the Wi-Fi name, which can no longer be checked. */
         const val LEGACY_SSID_PREFIX = "ssid:"
+
+        fun decide(trusted: Collection<String>, current: Current?): String? {
+            if (trusted.isEmpty()) {
+                return "This share isn't tied to a network yet. In Sources, choose “Trusted networks” › “Trust this network” while on your home network or VPN."
+            }
+            if (current == null) {
+                return "Not on Wi-Fi, Ethernet or a VPN. Musicka only signs in to network shares on networks you've trusted."
+            }
+            if (current.id in trusted) return null
+            if (trusted.all { it.startsWith(LEGACY_SSID_PREFIX) }) {
+                return "Musicka no longer reads your Wi-Fi name. While on your home network, open “Trusted networks” for this share in Sources and trust it once."
+            }
+            return "${current.label} isn't one of this share's trusted networks, so Musicka won't send its password. " +
+                "If this network is yours, trust it from “Trusted networks” in Sources."
+        }
     }
 }

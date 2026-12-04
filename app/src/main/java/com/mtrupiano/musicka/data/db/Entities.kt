@@ -24,11 +24,26 @@ data class SourceEntity(
     val lastScanAt: Long? = null,
     val lastScanError: String? = null,
     val trackCount: Int = 0,
-    /** SMB only: [com.mtrupiano.musicka.data.NetworkIdentity] ID of the network credentials may be sent on. */
-    val trustedNetwork: String? = null,
-    val trustedNetworkLabel: String? = null,
     /** SMB only: [com.mtrupiano.musicka.data.smb.ServerIdentity.id] pinned on first sign-in. */
     val serverIdentity: String? = null,
+)
+
+/**
+ * A network an SMB source's credentials may be sent on, by [com.mtrupiano.musicka.data.NetworkIdentity] ID.
+ * A share can have several, e.g. home Wi-Fi and a VPN back to it.
+ */
+@Entity(
+    tableName = "trusted_networks",
+    primaryKeys = ["sourceId", "networkId"],
+    foreignKeys = [
+        ForeignKey(entity = SourceEntity::class, parentColumns = ["id"], childColumns = ["sourceId"], onDelete = ForeignKey.CASCADE),
+    ],
+)
+data class TrustedNetworkEntity(
+    val sourceId: Long,
+    val networkId: String,
+    val label: String,
+    val addedAt: Long = System.currentTimeMillis(),
 )
 
 @Entity(

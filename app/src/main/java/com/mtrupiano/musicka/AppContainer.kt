@@ -29,7 +29,7 @@ class AppContainer(app: Application) {
     val network = NetworkIdentity(app)
     val smb: SmbConnectionManager = SmbConnectionManager(
         credentialsFor = { location -> sources.credentialsBlocking(location) },
-        networkGuard = { creds -> network.check(creds.trustedNetwork) },
+        networkGuard = { creds -> network.check(creds.trustedNetworks) },
         localNetworkAllowed = { LocalNetworkPermission.granted(app) },
         pinServerIdentity = { location, identity -> sources.pinServerIdentityBlocking(location, identity) },
     )
