@@ -20,6 +20,8 @@ object AudioFormats {
 
     val AIFF_EXTENSIONS = setOf("aif", "aiff", "aifc")
 
+    val MP4_EXTENSIONS = setOf("m4a", "m4b", "mp4", "3gp")
+
     val COVER_FILE_NAMES = listOf(
         "cover.jpg", "cover.jpeg", "cover.png", "folder.jpg", "folder.jpeg", "folder.png",
         "front.jpg", "front.jpeg", "front.png", "album.jpg", "album.png", "albumart.jpg",

@@ -163,8 +163,8 @@ data class ScanKey(
     val lastModified: Long,
     @ColumnInfo(name = "dateAdded") val dateAdded: Long,
     /**
-     * No tags or stream info at all: the read most likely failed (older versions saved failed reads as
-     * empty tracks), so it's retried even though the file hasn't changed.
+     * Read by an older version that missed something: no duration (a failed read, or an M4A length it
+     * couldn't find) or no artist despite an Album Artist. Re-read even though the file hasn't changed.
      */
-    val untagged: Boolean,
+    val incomplete: Boolean,
 )

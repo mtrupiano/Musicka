@@ -134,11 +134,13 @@ interface TrackDao {
     @Query("SELECT * FROM tracks WHERE id = :id")
     fun observe(id: Long): Flow<TrackEntity?>
 
-    // 'Unknown artist' is UNKNOWN_ARTIST; a readable file always has a duration, even with no tags.
+    // A readable file always has a duration, even with no tags, so a missing one is worth retrying.
+    // An Album Artist with no Artist was saved before the artist fell back to it ('Unknown artist' is
+    // UNKNOWN_ARTIST); re-reading fixes it once, after which the condition no longer holds.
     @Query(
         """
         SELECT id, uri, sizeBytes, lastModified, dateAdded,
-               (durationMs = 0 AND sampleRate IS NULL AND artist = 'Unknown artist') AS untagged
+               (durationMs = 0 OR (artist = 'Unknown artist' AND albumArtist != 'Unknown artist')) AS incomplete
         FROM tracks WHERE sourceId = :sourceId
         """
     )

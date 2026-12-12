@@ -76,7 +76,7 @@ class LibraryScanner(
             val existing = trackDao.getScanKeys(source.id).associateBy { it.uri }
             val changed = candidates.filter { c ->
                 val e = existing[c.uri]
-                e == null || e.untagged || e.sizeBytes != c.sizeBytes || e.lastModified != c.lastModified
+                e == null || e.incomplete || e.sizeBytes != c.sizeBytes || e.lastModified != c.lastModified
             }
             _state.update { it.copy(phase = "Reading tags", processed = 0, total = changed.size) }
 

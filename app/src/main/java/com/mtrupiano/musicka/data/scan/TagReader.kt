@@ -33,11 +33,11 @@ object TagReader {
         return if (AudioFormats.extensionOf(fileName) in AudioFormats.AIFF_EXTENSIONS) {
             readAiff(source)
         } else {
-            readWithRetriever(source)
+            readWithRetriever(source, fileName)
         }
     }
 
-    private fun readWithRetriever(source: MediaDataSource): Tags {
+    private fun readWithRetriever(source: MediaDataSource, fileName: String): Tags {
         val mmr = MediaMetadataRetriever()
         try {
             mmr.setDataSource(source)
@@ -51,7 +51,10 @@ object TagReader {
                 year = parseYear(s(MediaMetadataRetriever.METADATA_KEY_YEAR) ?: s(MediaMetadataRetriever.METADATA_KEY_DATE)),
                 trackNumber = parseLeadingInt(s(MediaMetadataRetriever.METADATA_KEY_CD_TRACK_NUMBER)),
                 discNumber = parseLeadingInt(s(MediaMetadataRetriever.METADATA_KEY_DISC_NUMBER)),
-                durationMs = s(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0,
+                durationMs = s(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.takeIf { it > 0 }
+                    // Android reports no length for many M4A files; read it from the file's own headers.
+                    ?: mp4DurationMs(source, fileName)
+                    ?: 0,
                 mimeType = s(MediaMetadataRetriever.METADATA_KEY_MIMETYPE),
                 sampleRate = s(MediaMetadataRetriever.METADATA_KEY_SAMPLERATE)?.toIntOrNull(),
                 bitsPerSample = s(MediaMetadataRetriever.METADATA_KEY_BITS_PER_SAMPLE)?.toIntOrNull(),
@@ -63,6 +66,11 @@ object TagReader {
         } finally {
             runCatching { mmr.release() }
         }
+    }
+
+    private fun mp4DurationMs(source: MediaDataSource, fileName: String): Long? {
+        if (AudioFormats.extensionOf(fileName) !in AudioFormats.MP4_EXTENSIONS) return null
+        return runCatching { Mp4Duration.durationMs(source.size) { pos, len -> source.readFully(pos, len) } }.getOrNull()
     }
 
     /** AIFF isn't supported by MediaMetadataRetriever: parse COMM ourselves and decode the embedded ID3 chunk. */

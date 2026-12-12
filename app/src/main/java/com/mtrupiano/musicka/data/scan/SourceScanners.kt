@@ -52,7 +52,8 @@ class ArtResolver(private val store: ArtworkStore, private val scanner: SourceSc
 }
 
 internal fun buildTrack(source: SourceEntity, c: Candidate, tags: Tags, artworkUri: String?): TrackEntity {
-    val artist = tags.artist ?: UNKNOWN_ARTIST
+    // Some taggers only fill in Album Artist; it's a better guess than "Unknown artist".
+    val artist = tags.artist ?: tags.albumArtist ?: UNKNOWN_ARTIST
     return TrackEntity(
         sourceId = source.id,
         uri = c.uri,
