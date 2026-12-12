@@ -162,4 +162,9 @@ data class ScanKey(
     val sizeBytes: Long,
     val lastModified: Long,
     @ColumnInfo(name = "dateAdded") val dateAdded: Long,
+    /**
+     * No tags or stream info at all: the read most likely failed (older versions saved failed reads as
+     * empty tracks), so it's retried even though the file hasn't changed.
+     */
+    val untagged: Boolean,
 )

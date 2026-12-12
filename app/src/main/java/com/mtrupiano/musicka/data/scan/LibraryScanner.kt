@@ -23,6 +23,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
 
 data class ScanState(
@@ -75,12 +76,15 @@ class LibraryScanner(
             val existing = trackDao.getScanKeys(source.id).associateBy { it.uri }
             val changed = candidates.filter { c ->
                 val e = existing[c.uri]
-                e == null || e.sizeBytes != c.sizeBytes || e.lastModified != c.lastModified
+                e == null || e.untagged || e.sizeBytes != c.sizeBytes || e.lastModified != c.lastModified
             }
             _state.update { it.copy(phase = "Reading tags", processed = 0, total = changed.size) }
 
             val art = ArtResolver(artwork, scanner)
             val counter = AtomicInteger()
+            val failed = AtomicInteger()
+            // Reset by every successful read; a long run of failures means the source itself is gone.
+            val failedInARow = AtomicInteger()
             // SMB round-trips dominate, so read several files in parallel.
             val parallelism = if (source.type == SourceType.SMB) 6 else 4
             val io = Dispatchers.IO.limitedParallelism(parallelism)
@@ -88,14 +92,23 @@ class LibraryScanner(
                 val tracks = coroutineScope {
                     batch.map { c ->
                         async(io) {
-                            val track = runCatching { scanner.readTrack(source, c, art) }
-                                .onFailure { Log.w(TAG, "Tag read failed for ${c.uri}", it) }
-                                .getOrElse { buildTrack(source, c, EMPTY_TAGS, null) }
+                            val track = try {
+                                scanner.readTrack(source, c, art).also { failedInARow.set(0) }
+                            } catch (e: Exception) {
+                                // Not saved: an existing track keeps its old tags, and a new file is
+                                // simply picked up by the next scan instead of being stored with no tags.
+                                Log.w(TAG, "Tag read failed for ${c.uri}", e)
+                                failed.incrementAndGet()
+                                if (failedInARow.incrementAndGet() >= MAX_FAILURES_IN_A_ROW) {
+                                    throw IOException("Lost access to ${source.name} while reading tags (${e.message}). Rescan to continue.", e)
+                                }
+                                null
+                            }
                             _state.update { it.copy(processed = counter.incrementAndGet()) }
                             val prior = existing[c.uri]
-                            if (prior != null) track.copy(id = prior.id, dateAdded = prior.dateAdded) else track
+                            if (track != null && prior != null) track.copy(id = prior.id, dateAdded = prior.dateAdded) else track
                         }
-                    }.awaitAll()
+                    }.awaitAll().filterNotNull()
                 }
                 val (updates, inserts) = tracks.partition { it.id != 0L }
                 if (inserts.isNotEmpty()) trackDao.insertAll(inserts)
@@ -105,6 +118,9 @@ class LibraryScanner(
             val present = candidates.mapTo(HashSet()) { it.uri }
             val removed = existing.values.filter { it.uri !in present }.map { it.id }
             removed.chunked(500).forEach { trackDao.deleteByIds(it) }
+            failed.get().takeIf { it > 0 }?.let { n ->
+                error = "$n ${if (n == 1) "file" else "files"} couldn't be read. Rescan to try again."
+            }
         } catch (e: CancellationException) {
             error = "Cancelled"
             throw e
@@ -124,7 +140,7 @@ class LibraryScanner(
     private companion object {
         const val TAG = "LibraryScanner"
         const val BATCH = 100
-        val EMPTY_TAGS = Tags(null, null, null, null, null, null, null, null, 0, null, null, null, null, null)
+        const val MAX_FAILURES_IN_A_ROW = 25
     }
 }
 

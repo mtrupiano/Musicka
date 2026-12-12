@@ -134,7 +134,14 @@ interface TrackDao {
     @Query("SELECT * FROM tracks WHERE id = :id")
     fun observe(id: Long): Flow<TrackEntity?>
 
-    @Query("SELECT id, uri, sizeBytes, lastModified, dateAdded FROM tracks WHERE sourceId = :sourceId")
+    // 'Unknown artist' is UNKNOWN_ARTIST; a readable file always has a duration, even with no tags.
+    @Query(
+        """
+        SELECT id, uri, sizeBytes, lastModified, dateAdded,
+               (durationMs = 0 AND sampleRate IS NULL AND artist = 'Unknown artist') AS untagged
+        FROM tracks WHERE sourceId = :sourceId
+        """
+    )
     suspend fun getScanKeys(sourceId: Long): List<ScanKey>
 
     @Insert

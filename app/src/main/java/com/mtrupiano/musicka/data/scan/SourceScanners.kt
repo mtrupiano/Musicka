@@ -293,7 +293,9 @@ class SmbScanner(private val manager: SmbConnectionManager) : SourceScanner {
 
     override fun readTrack(source: SourceEntity, candidate: Candidate, art: ArtResolver): TrackEntity {
         val location = SmbLocation.parse(candidate.uri)
-        val tags = SmbMediaDataSource(manager.openRead(location)).use { TagReader.read(it, candidate.fileName) }
+        val tags = SmbMediaDataSource(manager.openRead(location)).use { src ->
+            TagReader.read(src, candidate.fileName).also { src.failure?.let { throw IOException("Couldn't read ${candidate.fileName}", it) } }
+        }
         return buildTrack(source, candidate, tags, art.resolve(tags.picture, candidate.folderArtUri))
     }
 
