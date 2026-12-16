@@ -29,7 +29,7 @@ class SmbConnectionManagerTest {
     @Test
     fun rejectedLoginIsNotRetried() {
         val guardCalls = AtomicInteger()
-        val manager = SmbConnectionManager({ creds("wrong") }, { guardCalls.incrementAndGet(); null })
+        val manager = SmbConnectionManager({ creds("wrong") }, { _, _ -> guardCalls.incrementAndGet(); null })
 
         val first = runCatching { manager.withRetry(location) { it.list("") } }.exceptionOrNull()
         assertTrue("expected SmbAuthException, got $first", first is SmbAuthException)
@@ -46,7 +46,7 @@ class SmbConnectionManagerTest {
     @Test
     fun testingWithNewCredentialsClearsTheRejection() {
         var current = creds("wrong")
-        val manager = SmbConnectionManager({ current }, { null })
+        val manager = SmbConnectionManager({ current }, { _, _ -> null })
         assertTrue(runCatching { manager.share(location) }.exceptionOrNull() is SmbAuthException)
 
         current = creds("secret123")
@@ -56,7 +56,7 @@ class SmbConnectionManagerTest {
 
     @Test
     fun untrustedNetworkBlocksBeforeConnecting() {
-        val manager = SmbConnectionManager({ creds("secret123") }, { "not home" })
+        val manager = SmbConnectionManager({ creds("secret123") }, { _, _ -> "not home" })
         val e = runCatching { manager.share(location) }.exceptionOrNull()
         assertTrue(e is SmbNetworkBlockedException)
         assertEquals("not home", e!!.message)
@@ -64,46 +64,46 @@ class SmbConnectionManagerTest {
 
     @Test
     fun undecryptablePasswordNeverSignsIn() {
-        val manager = SmbConnectionManager({ creds("", unavailable = true) }, { null })
+        val manager = SmbConnectionManager({ creds("", unavailable = true) }, { _, _ -> null })
         assertTrue(runCatching { manager.share(location) }.exceptionOrNull() is SmbAuthException)
     }
 
     @Test
     fun unknownShareIsRefused() {
-        val manager = SmbConnectionManager({ null }, { null })
+        val manager = SmbConnectionManager({ null }, { _, _ -> null })
         val e = runCatching { manager.share(location) }.exceptionOrNull()
         assertTrue(e is IOException && e !is SmbAuthException)
     }
 
     @Test
     fun goodCredentialsOnTrustedNetworkWork() {
-        val manager = SmbConnectionManager({ creds("secret123") }, { null })
+        val manager = SmbConnectionManager({ creds("secret123") }, { _, _ -> null })
         manager.share(location).list("Music")
     }
 
     @Test
     fun firstSignInPinsTheServerAndThePinIsAccepted() {
         var pinned: ServerIdentity? = null
-        SmbConnectionManager({ creds("secret123") }, { null }, pinServerIdentity = { _, id -> pinned = id })
+        SmbConnectionManager({ creds("secret123") }, { _, _ -> null }, pinServerIdentity = { _, id -> pinned = id })
             .share(location).list("")
         val id = requireNotNull(pinned) { "server identity wasn't recorded" }
 
         var pinnedAgain = false
-        SmbConnectionManager({ creds("secret123", pin = id.id) }, { null }, pinServerIdentity = { _, _ -> pinnedAgain = true })
+        SmbConnectionManager({ creds("secret123", pin = id.id) }, { _, _ -> null }, pinServerIdentity = { _, _ -> pinnedAgain = true })
             .share(location).list("")
         assertTrue("an already-pinned share shouldn't be re-pinned", !pinnedAgain)
     }
 
     @Test
     fun differentServerIdentityIsRefusedAndNotRetried() {
-        val manager = SmbConnectionManager({ creds("secret123", pin = "other|nas|||") }, { null })
+        val manager = SmbConnectionManager({ creds("secret123", pin = "other|nas|||") }, { _, _ -> null })
         val e = runCatching { manager.withRetry(location) { it.list("") } }.exceptionOrNull()
         assertTrue("expected SmbNetworkBlockedException, got $e", e is SmbNetworkBlockedException)
     }
 
     @Test
     fun testingIgnoresAStalePin() {
-        val manager = SmbConnectionManager({ creds("secret123", pin = "other|nas|||") }, { null })
+        val manager = SmbConnectionManager({ creds("secret123", pin = "other|nas|||") }, { _, _ -> null })
         manager.test(location, creds("secret123"))
     }
 }

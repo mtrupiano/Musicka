@@ -105,6 +105,8 @@ class SourceRepository(
         }
         // Wi-Fi-name entries from older versions can never match again; a real network replaces them.
         dao.deleteTrustedNetworksWithPrefix(sourceId, NetworkIdentity.LEGACY_SSID_PREFIX)
+        // Likewise old VPN IDs, which changed with every network underneath; the VPN just trusted replaces them.
+        if (current.routes != null) dao.deleteTrustedNetworksWithPrefix(sourceId, NetworkIdentity.LEGACY_VPN_PREFIX)
     }
 
     private fun resetConnection(source: SourceEntity) {

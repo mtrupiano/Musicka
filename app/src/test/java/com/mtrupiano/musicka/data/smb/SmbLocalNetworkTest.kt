@@ -12,7 +12,7 @@ class SmbLocalNetworkTest {
 
     @Test
     fun connectFailureWithoutLocalNetworkPermissionExplainsWhy() {
-        val manager = SmbConnectionManager({ guest }, { null }, localNetworkAllowed = { false })
+        val manager = SmbConnectionManager({ guest }, { _, _ -> null }, localNetworkAllowed = { false })
         val e = runCatching { manager.share(closedPort) }.exceptionOrNull()
         assertTrue(e is SmbNetworkBlockedException)
         assertEquals(LOCAL_NETWORK_DENIED, e!!.message)
@@ -20,7 +20,7 @@ class SmbLocalNetworkTest {
 
     @Test
     fun connectFailureWithPermissionKeepsTheOriginalError() {
-        val manager = SmbConnectionManager({ guest }, { null }, localNetworkAllowed = { true })
+        val manager = SmbConnectionManager({ guest }, { _, _ -> null }, localNetworkAllowed = { true })
         val e = runCatching { manager.share(closedPort) }.exceptionOrNull()
         assertFalse(e is SmbNetworkBlockedException)
         assertTrue(e is java.io.IOException)

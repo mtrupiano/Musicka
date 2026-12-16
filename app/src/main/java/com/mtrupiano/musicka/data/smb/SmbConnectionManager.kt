@@ -40,8 +40,8 @@ class SmbNetworkBlockedException(message: String, cause: Throwable? = null) : IO
 class SmbConnectionManager(
     /** Looks up credentials for a share. Called from background threads; may block. */
     private val credentialsFor: (SmbLocation) -> SmbCredentials?,
-    /** Returns a user-facing reason to refuse connecting with these credentials, or null to allow. */
-    private val networkGuard: (SmbCredentials) -> String?,
+    /** Returns a user-facing reason to refuse connecting to this share with these credentials, or null to allow. */
+    private val networkGuard: (SmbLocation, SmbCredentials) -> String?,
     /** Whether the app may reach devices on the local network (Android 17's ACCESS_LOCAL_NETWORK). */
     private val localNetworkAllowed: () -> Boolean = { true },
     /** Persists a server identity seen on the first sign-in to a share that had none pinned. */
@@ -82,7 +82,7 @@ class SmbConnectionManager(
             if (creds.passwordUnavailable) {
                 throw SmbAuthException("The saved password for ${location.share} can't be decrypted (was the app restored from a backup?). Remove and re-add this share.")
             }
-            if (creds.requiresTrustedNetwork) networkGuard(creds)?.let { throw SmbNetworkBlockedException(it) }
+            if (creds.requiresTrustedNetwork) networkGuard(location, creds)?.let { throw SmbNetworkBlockedException(it) }
             authFailures[failureKey(location, creds)]?.let { throw SmbAuthException(it) }
         }
 
