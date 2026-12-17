@@ -1,6 +1,7 @@
 package com.mtrupiano.musicka.ui.settings
 
 import android.text.format.DateUtils
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -58,17 +59,19 @@ fun SettingsScreen(vm: SettingsViewModel) {
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             SectionHeader("Background scanning")
             IntervalRow(scan.interval, nextScan) { v -> vm.updateScan { it.copy(interval = v) } }
-            if (scan.interval != ScanInterval.OFF) {
-                ToggleRow(
-                    "Only while charging",
-                    null,
-                    scan.chargingOnly,
-                ) { v -> vm.updateScan { it.copy(chargingOnly = v) } }
-                ToggleRow(
-                    "Only on Wi-Fi",
-                    "Leave this off to scan a home share over a VPN on mobile data.",
-                    scan.wifiOnly,
-                ) { v -> vm.updateScan { it.copy(wifiOnly = v) } }
+            AnimatedVisibility(scan.interval != ScanInterval.OFF) {
+                Column {
+                    ToggleRow(
+                        "Only while charging",
+                        null,
+                        scan.chargingOnly,
+                    ) { v -> vm.updateScan { it.copy(chargingOnly = v) } }
+                    ToggleRow(
+                        "Only on Wi-Fi",
+                        "Leave this off to scan a home share over a VPN on mobile data.",
+                        scan.wifiOnly,
+                    ) { v -> vm.updateScan { it.copy(wifiOnly = v) } }
+                }
             }
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))

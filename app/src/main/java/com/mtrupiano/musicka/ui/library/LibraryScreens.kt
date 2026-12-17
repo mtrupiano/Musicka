@@ -1,6 +1,11 @@
 package com.mtrupiano.musicka.ui.library
 
 import androidx.compose.foundation.clickable
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -88,6 +93,9 @@ import com.mtrupiano.musicka.ui.ArtistViewModel
 import com.mtrupiano.musicka.ui.FolderViewModel
 import com.mtrupiano.musicka.ui.LibraryViewModel
 import com.mtrupiano.musicka.ui.LocalTrackActions
+import com.mtrupiano.musicka.ui.expandedFromAlbum
+import com.mtrupiano.musicka.ui.expandsToAlbum
+import com.mtrupiano.musicka.ui.rememberLastNonNull
 import com.mtrupiano.musicka.ui.components.FastScrollbar
 import com.mtrupiano.musicka.ui.components.rememberFastScrollTarget
 import com.mtrupiano.musicka.ui.components.sectionLetter
@@ -145,7 +153,14 @@ fun LibraryScreen(
 
 @Composable
 fun ScanBanner(scan: ScanState) {
-    if (!scan.running) return
+    val shown = rememberLastNonNull(scan.takeIf { it.running })
+    AnimatedVisibility(scan.running, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+        shown?.let { ScanProgress(it) }
+    }
+}
+
+@Composable
+private fun ScanProgress(scan: ScanState) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
         val progress = when {
             scan.total > 0 -> "${scan.phase.orEmpty()} ${scan.processed} / ${scan.total}"
@@ -301,7 +316,7 @@ fun AlbumTile(
     subtitle: String = listOfNotNull(album.albumArtist, album.year?.toString()).joinToString(" · "),
     onClick: () -> Unit,
 ) {
-    Column(modifier.clickable(onClick = onClick)) {
+    Column(modifier.expandsToAlbum(album.album, album.albumArtist).clickable(onClick = onClick)) {
         Artwork(album.artworkUri, Modifier.fillMaxWidth().aspectRatio(1f), corner = 12.dp, placeholder = Icons.Filled.Album)
         Spacer(Modifier.height(8.dp))
         Text(album.album, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -366,8 +381,15 @@ private fun FoldersTab(vm: LibraryViewModel, filter: String, onFolder: (FolderSu
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DetailScaffold(title: String, onBack: () -> Unit, actions: @Composable () -> Unit = {}, titleMaxLines: Int = 1, content: @Composable () -> Unit) {
-    Column(Modifier.fillMaxSize()) {
+fun DetailScaffold(
+    title: String,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    actions: @Composable () -> Unit = {},
+    titleMaxLines: Int = 1,
+    content: @Composable () -> Unit,
+) {
+    Column(modifier.fillMaxSize()) {
         TopAppBar(
             title = { Text(title, maxLines = titleMaxLines, overflow = TextOverflow.Ellipsis) },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
@@ -398,7 +420,8 @@ fun PlayShuffleRow(tracks: List<TrackEntity>) {
 fun AlbumScreen(vm: AlbumViewModel, currentId: Long?, onBack: () -> Unit) {
     val tracks by vm.tracks.collectAsStateWithLifecycle()
     val actions = LocalTrackActions.current
-    DetailScaffold(vm.album, onBack, titleMaxLines = 2) {
+    val expanded = Modifier.expandedFromAlbum(vm.album, vm.albumArtist).background(MaterialTheme.colorScheme.background)
+    DetailScaffold(vm.album, onBack, expanded, titleMaxLines = 2) {
         val list = tracks ?: return@DetailScaffold Loading()
         val multiDisc = list.mapNotNull { it.discNumber }.distinct().size > 1
         LazyColumn(Modifier.fillMaxSize()) {
@@ -490,7 +513,7 @@ fun ArtistScreen(vm: ArtistViewModel, onAllTracks: (String) -> Unit, onAlbum: (A
                         headlineContent = { Text(a.album, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         supportingContent = { Text(albumDetails(a)) },
                         leadingContent = { Artwork(a.artworkUri, Modifier.size(56.dp), placeholder = Icons.Filled.Album) },
-                        modifier = Modifier.clickable { onAlbum(a) },
+                        modifier = Modifier.expandsToAlbum(a.album, a.albumArtist).clickable { onAlbum(a) },
                     )
                 }
             }

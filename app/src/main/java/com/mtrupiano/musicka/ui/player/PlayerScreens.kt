@@ -1,5 +1,6 @@
 package com.mtrupiano.musicka.ui.player
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -68,12 +69,14 @@ import com.mtrupiano.musicka.playback.PlaybackConnection
 import com.mtrupiano.musicka.ui.components.Artwork
 import com.mtrupiano.musicka.ui.components.HiResBadge
 import com.mtrupiano.musicka.ui.components.formatDuration
+import com.mtrupiano.musicka.ui.rememberLastNonNull
 
 @Composable
 fun MiniPlayer(connection: PlaybackConnection, onOpen: () -> Unit) {
     val state by connection.state.collectAsStateWithLifecycle()
     val position by connection.positionMs.collectAsStateWithLifecycle()
-    val np = state.nowPlaying ?: return
+    // Stays filled in while the bar collapses after the queue is cleared.
+    val np = rememberLastNonNull(state.nowPlaying) ?: return
     Surface(tonalElevation = 3.dp, modifier = Modifier.fillMaxWidth().clickable(onClick = onOpen)) {
         Column {
             LinearProgressIndicator(
@@ -158,7 +161,7 @@ fun NowPlayingScreen(
                 bitPerfect = audio.bitPerfect == BitPerfectStatus.ACTIVE,
                 onClick = { showDetails = !showDetails },
             )
-            if (showDetails) SignalPath(audio)
+            AnimatedVisibility(showDetails) { SignalPath(audio) }
 
             Spacer(Modifier.height(16.dp))
             val duration = state.durationMs.coerceAtLeast(1)
