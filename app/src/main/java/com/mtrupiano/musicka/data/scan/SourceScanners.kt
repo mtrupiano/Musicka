@@ -11,9 +11,18 @@ import com.mtrupiano.musicka.data.db.TrackEntity
 import com.mtrupiano.musicka.data.smb.SmbConnectionManager
 import com.mtrupiano.musicka.data.smb.SmbLocation
 import com.mtrupiano.musicka.data.smb.SmbMediaDataSource
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /** A file found while listing a source, before its tags are read. */
 data class Candidate(
@@ -253,47 +262,61 @@ class SafScanner(private val context: Context) : SourceScanner {
 
 class SmbScanner(private val manager: SmbConnectionManager) : SourceScanner {
 
+    /**
+     * Walks the share listing several folders at once: each listing is a network round trip, and one
+     * SMB connection carries concurrent requests, so this is several times faster than one at a time.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
     override suspend fun list(source: SourceEntity, onProgress: (Int) -> Unit): List<Candidate> {
         val root = SmbLocation.parse(source.uri)
-        val out = ArrayList<Candidate>()
-        walk(root, source.name, out, onProgress, depth = 0, visited = HashSet())
-        return out
+        val walk = Walk(Dispatchers.IO.limitedParallelism(LISTING_PARALLELISM), onProgress)
+        return withContext(walk.io) { walk.listFolder(root, source.name, depth = 0) }
+    }
+
+    private class Walk(val io: CoroutineDispatcher, val onProgress: (Int) -> Unit) {
+        val visited: MutableSet<Long> = ConcurrentHashMap.newKeySet()
+        val found = AtomicInteger()
     }
 
     /**
+     * Lists [dir] and, concurrently, its subfolders. Results keep the folder order a sequential walk gives.
+     *
      * Servers can expose directory loops (a symlink or junction pointing at a parent). Directory reparse
      * points are skipped, directories already seen (by server file ID) aren't re-entered, and depth is
      * capped as a backstop for servers that present followed symlinks as plain directories with new IDs.
      */
-    private suspend fun walk(
-        dir: SmbLocation, folder: String, out: MutableList<Candidate>, onProgress: (Int) -> Unit,
-        depth: Int, visited: MutableSet<Long>,
-    ) {
-        if (depth > MAX_SCAN_DEPTH) return
+    private suspend fun Walk.listFolder(dir: SmbLocation, folder: String, depth: Int): List<Candidate> {
+        if (depth > MAX_SCAN_DEPTH) return emptyList()
         // A background scan can be stopped by the system at any point; don't keep walking a large share.
         currentCoroutineContext().ensureActive()
         val entries = manager.withRetry(dir) { it.list(dir.smbPath) }
             .filter { it.fileName != "." && it.fileName != ".." && !it.fileName.startsWith('.') }
         val cover = entries.filter { AudioFormats.coverRank(it.fileName) >= 0 }.minByOrNull { AudioFormats.coverRank(it.fileName) }
         val coverUri = cover?.let { dir.child(it.fileName).toUri().toString() }
-        for (e in entries) {
-            val isDir = e.fileAttributes and FileAttributes.FILE_ATTRIBUTE_DIRECTORY.value != 0L
-            if (isDir) {
-                if (e.fileAttributes and FileAttributes.FILE_ATTRIBUTE_REPARSE_POINT.value != 0L) continue
-                if (e.fileId != 0L && !visited.add(e.fileId)) continue
-                walk(dir.child(e.fileName), "$folder/${e.fileName}", out, onProgress, depth + 1, visited)
-            } else if (AudioFormats.isPlayable(e.fileName)) {
-                out += Candidate(
-                    uri = dir.child(e.fileName).toUri().toString(),
-                    folder = folder,
-                    fileName = e.fileName,
-                    sizeBytes = e.endOfFile,
-                    lastModified = e.lastWriteTime.toEpochMillis(),
-                    folderArtUri = coverUri,
-                )
-                if (out.size % 50 == 0) onProgress(out.size)
+        val out = ArrayList<Candidate>()
+        val subfolders = ArrayList<Deferred<List<Candidate>>>()
+        coroutineScope {
+            for (e in entries) {
+                val isDir = e.fileAttributes and FileAttributes.FILE_ATTRIBUTE_DIRECTORY.value != 0L
+                if (isDir) {
+                    if (e.fileAttributes and FileAttributes.FILE_ATTRIBUTE_REPARSE_POINT.value != 0L) continue
+                    if (e.fileId != 0L && !visited.add(e.fileId)) continue
+                    subfolders += async(io) { listFolder(dir.child(e.fileName), "$folder/${e.fileName}", depth + 1) }
+                } else if (AudioFormats.isPlayable(e.fileName)) {
+                    out += Candidate(
+                        uri = dir.child(e.fileName).toUri().toString(),
+                        folder = folder,
+                        fileName = e.fileName,
+                        sizeBytes = e.endOfFile,
+                        lastModified = e.lastWriteTime.toEpochMillis(),
+                        folderArtUri = coverUri,
+                    )
+                    found.incrementAndGet().let { n -> if (n % 50 == 0) onProgress(n) }
+                }
             }
+            subfolders.forEach { out += it.await() }
         }
+        return out
     }
 
     override fun readTrack(source: SourceEntity, candidate: Candidate, art: ArtResolver): TrackEntity {
@@ -313,5 +336,7 @@ class SmbScanner(private val manager: SmbConnectionManager) : SourceScanner {
 
     private companion object {
         const val MAX_IMAGE_BYTES = 20L * 1024 * 1024
+        /** Folder listings in flight at once. */
+        const val LISTING_PARALLELISM = 8
     }
 }

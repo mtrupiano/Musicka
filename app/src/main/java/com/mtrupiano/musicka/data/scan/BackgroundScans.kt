@@ -2,7 +2,9 @@ package com.mtrupiano.musicka.data.scan
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -18,6 +20,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import com.mtrupiano.musicka.MainActivity
 import com.mtrupiano.musicka.MusickaApp
 import com.mtrupiano.musicka.R
 import com.mtrupiano.musicka.data.ScanSettings
@@ -101,7 +104,7 @@ class LibraryScanWorker(context: Context, params: WorkerParameters) : CoroutineW
     override suspend fun doWork(): Result {
         val container = (applicationContext as MusickaApp).container
         val sharesOnly = inputData.getBoolean(BackgroundScans.KEY_SHARES_ONLY, false)
-        val outcomes = coroutineScope {
+        val results = coroutineScope {
             // Small scans finish quietly; a long one shows progress, and as a foreground job it isn't
             // stopped after the usual ten minutes.
             val progress = launch { showProgressOnceLarge(container.scanner) }
@@ -111,7 +114,8 @@ class LibraryScanWorker(context: Context, params: WorkerParameters) : CoroutineW
                 progress.cancel()
             }
         }
-        return when (decide(outcomes, runAttemptCount)) {
+        newMusicMessage(results)?.let { (title, text) -> notifyNewMusic(title, text) }
+        return when (decide(results.map { it.outcome }, runAttemptCount)) {
             Decision.RETRY -> Result.retry()
             Decision.SUCCESS -> Result.success()
         }
@@ -134,6 +138,30 @@ class LibraryScanWorker(context: Context, params: WorkerParameters) : CoroutineW
             }
             delay(PROGRESS_INTERVAL_MS)
         }
+    }
+
+    private fun notifyNewMusic(title: String, text: String) {
+        val nm = applicationContext.getSystemService(NotificationManager::class.java)
+        if (!nm.areNotificationsEnabled()) return
+        nm.createNotificationChannel(
+            NotificationChannel(NEW_MUSIC_CHANNEL, "New music", NotificationManager.IMPORTANCE_LOW).apply {
+                description = "When a background scan adds tracks to your library"
+            }
+        )
+        val open = PendingIntent.getActivity(
+            applicationContext, 0,
+            Intent(applicationContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val notification = NotificationCompat.Builder(applicationContext, NEW_MUSIC_CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_scan)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        // One notification, replaced by the next scan's, rather than a pile of them.
+        nm.notify(NEW_MUSIC_NOTIFICATION_ID, notification)
     }
 
     override suspend fun getForegroundInfo(): ForegroundInfo =
@@ -163,6 +191,8 @@ class LibraryScanWorker(context: Context, params: WorkerParameters) : CoroutineW
         private const val TAG = "LibraryScanWorker"
         private const val CHANNEL = "library-scan"
         private const val NOTIFICATION_ID = 0x5CA9
+        private const val NEW_MUSIC_CHANNEL = "new-music"
+        private const val NEW_MUSIC_NOTIFICATION_ID = 0x5CAA
         /** Files to read tags from before a scan counts as long enough to show. */
         private const val FOREGROUND_THRESHOLD = 50
         private const val PROGRESS_INTERVAL_MS = 2_000L
@@ -172,6 +202,19 @@ class LibraryScanWorker(context: Context, params: WorkerParameters) : CoroutineW
          * Retries (with backoff) only when a share dropped mid-scan, a few times at most. Skipped
          * shares, rejected passwords and other failures wait for the next scheduled run.
          */
+        /** Title and text announcing tracks added by a scan, or null if it added none. */
+        fun newMusicMessage(results: List<SourceScanResult>): Pair<String, String>? {
+            val adding = results.filter { it.added > 0 }
+            val total = adding.sumOf { it.added }
+            if (total == 0) return null
+            val title = "$total new ${if (total == 1) "track" else "tracks"} in your library"
+            val text = when (adding.size) {
+                1 -> "From ${adding[0].sourceName}"
+                else -> "From " + adding.joinToString(", ") { "${it.sourceName} (${it.added})" }
+            }
+            return title to text
+        }
+
         fun decide(outcomes: List<ScanOutcome>, runAttemptCount: Int): Decision =
             if (ScanOutcome.NETWORK_ERROR in outcomes && runAttemptCount + 1 < MAX_ATTEMPTS) Decision.RETRY else Decision.SUCCESS
     }

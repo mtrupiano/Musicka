@@ -48,6 +48,9 @@ enum class ScanOutcome {
     FAILED,
 }
 
+/** One source's scan: how it ended and how many tracks it added (new files, not changed ones). */
+data class SourceScanResult(val sourceName: String, val outcome: ScanOutcome, val added: Int = 0)
+
 /**
  * Incremental library scanner. Lists each source, reads tags only for files that are new or whose
  * size/mtime changed, and removes tracks whose files disappeared.
@@ -85,21 +88,24 @@ class LibraryScanner(
      * network permission, credentials rejected earlier) is skipped without recording an error, since
      * being away from home is normal; and a scan cancelled by the system records nothing.
      */
-    suspend fun scanNow(background: Boolean, filter: (SourceEntity) -> Boolean = { true }): List<ScanOutcome> {
+    suspend fun scanNow(background: Boolean, filter: (SourceEntity) -> Boolean = { true }): List<SourceScanResult> {
         val sources = db.sourceDao().getAll().filter { it.enabled && filter(it) }
         return mutex.withLock { sources.map { scanSource(it, background) } }
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private suspend fun scanSource(source: SourceEntity, background: Boolean): ScanOutcome = withContext(Dispatchers.IO) {
+    private suspend fun scanSource(source: SourceEntity, background: Boolean): SourceScanResult = withContext(Dispatchers.IO) {
         val scanner = scannerFor(source.type)
         val trackDao = db.trackDao()
         _state.value = ScanState(running = true, sourceName = source.name, phase = "Finding files")
         var error: String? = null
         var outcome = ScanOutcome.DONE
         var record = true
+        val added = AtomicInteger()
         try {
+            val listStart = System.nanoTime()
             val candidates = scanner.list(source) { n -> _state.update { it.copy(processed = n) } }
+            Log.i(TAG, "Listed ${candidates.size} files in ${source.name} in ${(System.nanoTime() - listStart) / 1_000_000} ms")
             val existing = trackDao.getScanKeys(source.id).associateBy { it.uri }
             val changed = candidates.filter { c ->
                 val e = existing[c.uri]
@@ -141,7 +147,10 @@ class LibraryScanner(
                     }.awaitAll().filterNotNull()
                 }
                 val (updates, inserts) = tracks.partition { it.id != 0L }
-                if (inserts.isNotEmpty()) trackDao.insertAll(inserts)
+                if (inserts.isNotEmpty()) {
+                    trackDao.insertAll(inserts)
+                    added.addAndGet(inserts.size)
+                }
                 if (updates.isNotEmpty()) trackDao.updateAll(updates)
             }
 
@@ -184,7 +193,7 @@ class LibraryScanner(
             }
             _state.value = ScanState()
         }
-        outcome
+        SourceScanResult(source.name, outcome, added.get())
     }
 
     private companion object {

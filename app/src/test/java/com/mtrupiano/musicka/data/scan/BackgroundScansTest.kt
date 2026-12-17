@@ -5,9 +5,11 @@ import com.mtrupiano.musicka.data.db.SourceType
 import com.mtrupiano.musicka.data.scan.BackgroundScans.Companion.STALE_AFTER_MS
 import com.mtrupiano.musicka.data.scan.BackgroundScans.Companion.sharesDue
 import com.mtrupiano.musicka.data.scan.LibraryScanWorker.Companion.decide
+import com.mtrupiano.musicka.data.scan.LibraryScanWorker.Companion.newMusicMessage
 import com.mtrupiano.musicka.data.scan.LibraryScanWorker.Decision
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -37,5 +39,18 @@ class BackgroundScansTest {
         assertEquals(Decision.RETRY, decide(listOf(ScanOutcome.DONE, ScanOutcome.NETWORK_ERROR), 0))
         assertEquals(Decision.RETRY, decide(listOf(ScanOutcome.NETWORK_ERROR), 1))
         assertEquals(Decision.SUCCESS, decide(listOf(ScanOutcome.NETWORK_ERROR), 2))
+    }
+
+    @Test
+    fun newMusicMessageCountsOnlyAddedTracks() {
+        assertNull(newMusicMessage(listOf(SourceScanResult("NAS", ScanOutcome.DONE), SourceScanResult("Phone", ScanOutcome.SKIPPED))))
+        assertEquals(
+            "1 new track in your library" to "From NAS",
+            newMusicMessage(listOf(SourceScanResult("NAS", ScanOutcome.DONE, added = 1), SourceScanResult("Phone", ScanOutcome.DONE))),
+        )
+        assertEquals(
+            "14 new tracks in your library" to "From NAS (12), Phone (2)",
+            newMusicMessage(listOf(SourceScanResult("NAS", ScanOutcome.DONE, added = 12), SourceScanResult("Phone", ScanOutcome.DONE, added = 2))),
+        )
     }
 }
