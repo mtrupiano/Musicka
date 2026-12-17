@@ -70,6 +70,12 @@ class NetworkIdentity(context: Context) {
     }
 
     private fun register() {
+        // The callback's first report arrives asynchronously, and a background scan can check the network
+        // within milliseconds of the process starting; read the current state now so it isn't seen as offline.
+        cm.activeNetwork?.let { n ->
+            caps = cm.getNetworkCapabilities(n)
+            link = cm.getLinkProperties(n)
+        }
         val cb = object : ConnectivityManager.NetworkCallback() {
             override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
                 caps = networkCapabilities
@@ -155,18 +161,23 @@ class NetworkIdentity(context: Context) {
          */
         const val LEGACY_VPN_PREFIX = "net:vpn|"
 
+        /** Where VPN IDs saved before domains were dropped had their search domains. */
+        private const val VPN_DOMAINS = "|dom="
+
         /**
          * Identifies a VPN by what its own configuration fixes: the tunnel's addresses (as networks, so
-         * an address handed out from a pool still matches), DNS servers and search domains. Unlike
-         * routes and gateways, these don't change with the Wi-Fi or cell network underneath.
+         * an address handed out from a pool still matches) and DNS servers. Unlike routes and gateways,
+         * these don't change with the Wi-Fi or cell network underneath. Search domains aren't used: some
+         * VPNs (Tailscale) add the underlying network's, e.g. the home ISP's, to their own.
          */
+        @Suppress("UNUSED_PARAMETER")
         fun vpnCurrent(addresses: List<Prefix>, dnsServers: List<InetAddress>, domains: String?, routes: List<Route>): Current {
             val usable = addresses.filterNot { it.address.isLinkLocalAddress || it.address.isLoopbackAddress }
             val nets = usable.map { it.network.toString() }.distinct().sorted()
             val dns = dnsServers.mapNotNull { it.hostAddress }.distinct().sorted()
             val shown = usable.sortedBy { if (it.address is Inet4Address) 0 else 1 }.firstOrNull()?.address?.hostAddress
             return Current(
-                id = "net:vpn2|addr=${nets.joinToString(",")}|dns=${dns.joinToString(",")}|dom=${domains.orEmpty()}",
+                id = "net:vpn2|addr=${nets.joinToString(",")}|dns=${dns.joinToString(",")}",
                 label = "VPN" + (shown?.let { " ($it)" } ?: ""),
                 routes = routes,
             )
@@ -196,7 +207,8 @@ class NetworkIdentity(context: Context) {
             if (current == null) {
                 return "Not on Wi-Fi, Ethernet or a VPN. Musicka only signs in to network shares on networks you've trusted."
             }
-            if (current.id in trusted) {
+            // VPNs trusted before search domains were left out of the ID still match.
+            if (current.id in trusted || (current.routes != null && trusted.any { it.substringBefore(VPN_DOMAINS) == current.id })) {
                 val routes = current.routes ?: return null
                 if (hostAddresses.isNullOrEmpty()) {
                     return "Couldn't look up $host over ${current.label}, so Musicka won't send its password."

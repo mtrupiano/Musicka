@@ -137,4 +137,24 @@ class NetworkIdentityTest {
         // Not on a VPN: the usual message.
         assertFalse(decide(setOf("net:vpn|gw=|sub=10.6.0.0/24|dom=null"), home)!!.contains("once more"))
     }
+
+    @Test
+    fun vpnIdIgnoresSearchDomainsCopiedFromTheNetworkUnderneath() {
+        // Tailscale adds the home ISP's search domain while on home Wi-Fi.
+        val away = vpnCurrent(listOf(prefix("100.98.104.25/32")), listOf(ip("100.100.100.100")), "tail3c8ee6.ts.net", emptyList())
+        val home = vpnCurrent(listOf(prefix("100.98.104.25/32")), listOf(ip("100.100.100.100")), "tail3c8ee6.ts.net hsd1.wa.comcast.net", emptyList())
+        assertEquals(away.id, home.id)
+    }
+
+    @Test
+    fun vpnTrustedWithDomainsInItsIdStillMatches() {
+        val tailscale = vpnCurrent(
+            listOf(prefix("100.98.104.25/32")), listOf(ip("100.100.100.100")), "tail3c8ee6.ts.net hsd1.wa.comcast.net",
+            listOf(tunnel("192.168.1.0/24")),
+        )
+        val savedEarlier = "net:vpn2|addr=100.98.104.25/32|dns=100.100.100.100|dom=tail3c8ee6.ts.net"
+        assertNull(decide(setOf(savedEarlier), tailscale, "nas", nas))
+        // A Wi-Fi network can't pass for a VPN that way.
+        assertNotNull(decide(setOf("net:wifi|gw=192.168.1.1|sub=192.168.1.0/24|dom=null"), home.copy(id = "net:wifi|gw=192.168.1.1|sub=192.168.1.0/24")))
+    }
 }
