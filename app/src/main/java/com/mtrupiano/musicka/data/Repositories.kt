@@ -216,7 +216,10 @@ class SourceRepository(
         resetConnection(source)
     }
 
-    suspend fun setEnabled(source: SourceEntity, enabled: Boolean) = dao.update(source.copy(enabled = enabled))
+    /** Re-reads the row so a stale copy from the UI can't undo flags the SMB layer set meanwhile. */
+    suspend fun setEnabled(source: SourceEntity, enabled: Boolean) {
+        dao.get(source.id)?.let { dao.update(it.copy(enabled = enabled)) }
+    }
 
     suspend fun remove(source: SourceEntity) = withContext(Dispatchers.IO) {
         if (source.type == SourceType.LOCAL_FOLDER) {
@@ -246,8 +249,16 @@ class SourceRepository(
                     passwordUnavailable = s.encryptedPassword != null && password == null,
                     trustedNetworks = dao.trustedNetworks(s.id).mapTo(mutableSetOf()) { it.networkId },
                     serverIdentity = s.serverIdentity,
+                    authRejected = s.authRejected,
                 )
             }
+    }
+
+    /** Saves or clears the rejected-credentials flag of the share at [location]. Called from the SMB layer's threads. */
+    fun setAuthRejectedBlocking(location: SmbLocation, rejected: Boolean) = runBlocking(Dispatchers.IO) {
+        dao.getSmbSources()
+            .filter { it.authRejected != rejected && runCatching { SmbLocation.parse(it.uri).sameShareAs(location) }.getOrDefault(false) }
+            .forEach { dao.setAuthRejected(it.id, rejected) }
     }
 
     /** Pins [identity] to the share at [location] if it has none yet. Called from the SMB layer's threads. */

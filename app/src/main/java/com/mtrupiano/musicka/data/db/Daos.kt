@@ -51,6 +51,9 @@ interface SourceDao {
     @Query("DELETE FROM trusted_networks WHERE sourceId = :sourceId AND networkId LIKE :prefix || '%'")
     suspend fun deleteTrustedNetworksWithPrefix(sourceId: Long, prefix: String)
 
+    @Query("UPDATE sources SET authRejected = :rejected WHERE id = :id")
+    suspend fun setAuthRejected(id: Long, rejected: Boolean)
+
     @Query("UPDATE sources SET lastScanAt = :at, lastScanError = :error, trackCount = (SELECT COUNT(*) FROM tracks WHERE sourceId = :id) WHERE id = :id")
     suspend fun markScanned(id: Long, at: Long, error: String?)
 }

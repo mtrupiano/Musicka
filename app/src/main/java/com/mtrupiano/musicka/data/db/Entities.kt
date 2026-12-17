@@ -26,6 +26,11 @@ data class SourceEntity(
     val trackCount: Int = 0,
     /** SMB only: [com.mtrupiano.musicka.data.smb.ServerIdentity.id] pinned on first sign-in. */
     val serverIdentity: String? = null,
+    /**
+     * SMB only: the server rejected the saved credentials. Kept across restarts so background scans don't
+     * keep retrying a wrong password into an account lockout; cleared when the user edits or tests the share.
+     */
+    @ColumnInfo(defaultValue = "0") val authRejected: Boolean = false,
 )
 
 /**

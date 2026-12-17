@@ -9,6 +9,7 @@ import com.mtrupiano.musicka.data.SettingsRepository
 import com.mtrupiano.musicka.data.SourceRepository
 import com.mtrupiano.musicka.data.db.MusickaDatabase
 import com.mtrupiano.musicka.data.scan.ArtworkStore
+import com.mtrupiano.musicka.data.scan.BackgroundScans
 import com.mtrupiano.musicka.data.scan.LibraryScanner
 import com.mtrupiano.musicka.data.smb.SmbConnectionManager
 import com.mtrupiano.musicka.playback.AudioPipeline
@@ -32,11 +33,13 @@ class AppContainer(app: Application) {
         networkGuard = { location, creds -> network.check(creds.trustedNetworks, location.host) },
         localNetworkAllowed = { LocalNetworkPermission.granted(app) },
         pinServerIdentity = { location, identity -> sources.pinServerIdentityBlocking(location, identity) },
+        persistAuthRejected = { location, rejected -> sources.setAuthRejectedBlocking(location, rejected) },
     )
     val sources = SourceRepository(app, database, smb, network)
     val library = LibraryRepository(database)
     val playlists = PlaylistRepository(database)
     val artwork = ArtworkStore(app)
     val scanner = LibraryScanner(app, database, smb, artwork, appScope)
+    val backgroundScans = BackgroundScans(app)
     val playback = PlaybackConnection(app)
 }

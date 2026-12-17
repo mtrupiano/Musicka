@@ -14,6 +14,7 @@ import com.mtrupiano.musicka.AppContainer
 import com.mtrupiano.musicka.MusickaApp
 import com.mtrupiano.musicka.data.AudioSettings
 import com.mtrupiano.musicka.data.LibraryFilter
+import com.mtrupiano.musicka.data.ScanSettings
 import com.mtrupiano.musicka.data.SongSort
 import com.mtrupiano.musicka.data.db.SourceEntity
 import com.mtrupiano.musicka.data.db.TrackEntity
@@ -169,4 +170,11 @@ class SourcesViewModel(private val c: AppContainer) : ViewModel() {
 class SettingsViewModel(private val c: AppContainer) : ViewModel() {
     val audio: StateFlow<AudioSettings> = c.settings.audio
     fun update(transform: (AudioSettings) -> AudioSettings) = c.settings.update(transform)
+
+    val scan: StateFlow<ScanSettings> = c.settings.scan
+    val nextScan: StateFlow<Long?> = c.backgroundScans.nextScan().stateIn(this, null)
+    fun updateScan(transform: (ScanSettings) -> ScanSettings) {
+        c.settings.updateScan(transform)
+        c.backgroundScans.apply(c.settings.scan.value)
+    }
 }

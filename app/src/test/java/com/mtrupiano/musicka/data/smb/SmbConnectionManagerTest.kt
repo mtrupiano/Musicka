@@ -44,6 +44,18 @@ class SmbConnectionManagerTest {
     }
 
     @Test
+    fun rejectionIsSavedOnlyForStoredCredentials() {
+        val saved = mutableListOf<Boolean>()
+        val manager = SmbConnectionManager({ creds("wrong") }, { _, _ -> null }, persistAuthRejected = { _, v -> saved += v })
+        // A user testing credentials in the dialog doesn't mark the saved ones as rejected...
+        runCatching { manager.share(location, explicit = creds("wrong")) }
+        assertEquals(emptyList<Boolean>(), saved)
+        // ...but a scan or playback with the saved ones does.
+        assertTrue(runCatching { manager.share(location) }.exceptionOrNull() is SmbAuthException)
+        assertEquals(listOf(true), saved)
+    }
+
+    @Test
     fun testingWithNewCredentialsClearsTheRejection() {
         var current = creds("wrong")
         val manager = SmbConnectionManager({ current }, { _, _ -> null })

@@ -63,6 +63,8 @@ data class SmbCredentials(
     val trustedNetworks: Set<String> = emptySet(),
     /** [ServerIdentity.id] pinned for this share, or null if not pinned yet. */
     val serverIdentity: String? = null,
+    /** The server rejected these credentials before (see [com.mtrupiano.musicka.data.db.SourceEntity.authRejected]). */
+    val authRejected: Boolean = false,
 ) {
     /** Guest access has no secret to leak, so it isn't tied to a network. */
     val requiresTrustedNetwork: Boolean get() = !username.isNullOrBlank()

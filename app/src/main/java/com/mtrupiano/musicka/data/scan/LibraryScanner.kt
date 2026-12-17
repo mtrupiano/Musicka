@@ -5,7 +5,9 @@ import android.util.Log
 import com.mtrupiano.musicka.data.db.MusickaDatabase
 import com.mtrupiano.musicka.data.db.SourceEntity
 import com.mtrupiano.musicka.data.db.SourceType
+import com.mtrupiano.musicka.data.smb.SmbAuthException
 import com.mtrupiano.musicka.data.smb.SmbConnectionManager
+import com.mtrupiano.musicka.data.smb.SmbNetworkBlockedException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
@@ -34,6 +36,18 @@ data class ScanState(
     val total: Int = 0,
 )
 
+/** How a source's scan ended. */
+enum class ScanOutcome {
+    DONE,
+
+    /** Background only: not attempted because the share can't be reached safely now (e.g. away from home). */
+    SKIPPED,
+
+    /** The share couldn't be reached or dropped mid-scan; worth retrying later. */
+    NETWORK_ERROR,
+    FAILED,
+}
+
 /**
  * Incremental library scanner. Lists each source, reads tags only for files that are new or whose
  * size/mtime changed, and removes tracks whose files disappeared.
@@ -56,21 +70,34 @@ class LibraryScanner(
     }
 
     fun scanAll(includeNetwork: Boolean = true): Job = scope.launch {
-        val sources = db.sourceDao().getAll().filter { it.enabled && (includeNetwork || it.type != SourceType.SMB) }
-        mutex.withLock { sources.forEach { scanSource(it) } }
+        scanNow(background = false) { includeNetwork || it.type != SourceType.SMB }
     }
 
     fun scan(sourceId: Long): Job = scope.launch {
         val source = db.sourceDao().get(sourceId) ?: return@launch
-        mutex.withLock { scanSource(source) }
+        mutex.withLock { scanSource(source, background = false) }
+    }
+
+    /**
+     * Scans the enabled sources matching [filter], one at a time, after any scan already running.
+     *
+     * With [background], a share that can't be signed in to safely right now (untrusted network, no local
+     * network permission, credentials rejected earlier) is skipped without recording an error, since
+     * being away from home is normal; and a scan cancelled by the system records nothing.
+     */
+    suspend fun scanNow(background: Boolean, filter: (SourceEntity) -> Boolean = { true }): List<ScanOutcome> {
+        val sources = db.sourceDao().getAll().filter { it.enabled && filter(it) }
+        return mutex.withLock { sources.map { scanSource(it, background) } }
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private suspend fun scanSource(source: SourceEntity) = withContext(Dispatchers.IO) {
+    private suspend fun scanSource(source: SourceEntity, background: Boolean): ScanOutcome = withContext(Dispatchers.IO) {
         val scanner = scannerFor(source.type)
         val trackDao = db.trackDao()
         _state.value = ScanState(running = true, sourceName = source.name, phase = "Finding files")
         var error: String? = null
+        var outcome = ScanOutcome.DONE
+        var record = true
         try {
             val candidates = scanner.list(source) { n -> _state.update { it.copy(processed = n) } }
             val existing = trackDao.getScanKeys(source.id).associateBy { it.uri }
@@ -95,6 +122,9 @@ class LibraryScanner(
                             val track = try {
                                 scanner.readTrack(source, c, art).also { failedInARow.set(0) }
                             } catch (e: Exception) {
+                                // The share as a whole is off limits now (left the trusted network,
+                                // password rejected): stop rather than fail file after file.
+                                if (e is SmbNetworkBlockedException || e is SmbAuthException) throw e
                                 // Not saved: an existing track keeps its old tags, and a new file is
                                 // simply picked up by the next scan instead of being stored with no tags.
                                 Log.w(TAG, "Tag read failed for ${c.uri}", e)
@@ -123,18 +153,38 @@ class LibraryScanner(
             }
         } catch (e: CancellationException) {
             error = "Cancelled"
+            record = !background
             throw e
+        } catch (e: SmbNetworkBlockedException) {
+            Log.i(TAG, "Not scanning ${source.name}: ${e.message}")
+            error = e.message
+            outcome = if (background) ScanOutcome.SKIPPED else ScanOutcome.FAILED
+            record = !background
+        } catch (e: SmbAuthException) {
+            // A fresh rejection is recorded either way; one remembered from before already was.
+            Log.i(TAG, "Not scanning ${source.name}: ${e.message}")
+            error = e.message
+            outcome = if (background && e.remembered) ScanOutcome.SKIPPED else ScanOutcome.FAILED
+            record = !(background && e.remembered)
+        } catch (e: IOException) {
+            Log.w(TAG, "Scan of ${source.name} failed", e)
+            error = e.message ?: e.javaClass.simpleName
+            outcome = if (source.type == SourceType.SMB) ScanOutcome.NETWORK_ERROR else ScanOutcome.FAILED
         } catch (e: Throwable) {
             // Includes Errors (e.g. OutOfMemoryError from a hostile file, StackOverflowError) so one bad
             // source can't crash the app.
             Log.e(TAG, "Scan of ${source.name} failed", e)
             error = e.message ?: e.javaClass.simpleName
+            outcome = ScanOutcome.FAILED
         } finally {
-            withContext(NonCancellable) {
-                db.sourceDao().markScanned(source.id, System.currentTimeMillis(), error)
+            if (record) {
+                withContext(NonCancellable) {
+                    db.sourceDao().markScanned(source.id, System.currentTimeMillis(), error)
+                }
             }
             _state.value = ScanState()
         }
+        outcome
     }
 
     private companion object {

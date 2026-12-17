@@ -55,11 +55,15 @@ class MainActivity : ComponentActivity() {
         if (Manifest.permission.READ_MEDIA_AUDIO !in needed) onAudioPermissionGranted()
     }
 
-    /** Adds the device library on first run, then does a quick incremental scan of local sources. */
+    /**
+     * Adds the device library on first run, then does a quick incremental scan of local sources, and
+     * queues a background scan of shares not scanned in the last hour (skipped if not on a trusted network).
+     */
     private fun onAudioPermissionGranted() {
         lifecycleScope.launch {
             container.sources.ensureMediaStoreSource()
             container.scanner.scanAll(includeNetwork = false)
+            container.backgroundScans.scanStaleShares(container.settings.scan.value, container.database.sourceDao().getAll())
         }
     }
 }

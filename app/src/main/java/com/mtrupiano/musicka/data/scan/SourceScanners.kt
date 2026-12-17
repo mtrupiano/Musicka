@@ -11,6 +11,8 @@ import com.mtrupiano.musicka.data.db.TrackEntity
 import com.mtrupiano.musicka.data.smb.SmbConnectionManager
 import com.mtrupiano.musicka.data.smb.SmbLocation
 import com.mtrupiano.musicka.data.smb.SmbMediaDataSource
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import java.io.IOException
 
 /** A file found while listing a source, before its tags are read. */
@@ -263,11 +265,13 @@ class SmbScanner(private val manager: SmbConnectionManager) : SourceScanner {
      * points are skipped, directories already seen (by server file ID) aren't re-entered, and depth is
      * capped as a backstop for servers that present followed symlinks as plain directories with new IDs.
      */
-    private fun walk(
+    private suspend fun walk(
         dir: SmbLocation, folder: String, out: MutableList<Candidate>, onProgress: (Int) -> Unit,
         depth: Int, visited: MutableSet<Long>,
     ) {
         if (depth > MAX_SCAN_DEPTH) return
+        // A background scan can be stopped by the system at any point; don't keep walking a large share.
+        currentCoroutineContext().ensureActive()
         val entries = manager.withRetry(dir) { it.list(dir.smbPath) }
             .filter { it.fileName != "." && it.fileName != ".." && !it.fileName.startsWith('.') }
         val cover = entries.filter { AudioFormats.coverRank(it.fileName) >= 0 }.minByOrNull { AudioFormats.coverRank(it.fileName) }

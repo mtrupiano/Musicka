@@ -19,8 +19,11 @@ import java.util.EnumSet
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
-/** The server rejected the credentials, or they can't be used. Never retried automatically. */
-class SmbAuthException(message: String, cause: Throwable? = null) : IOException(message, cause)
+/**
+ * The server rejected the credentials, or they can't be used. Never retried automatically.
+ * [remembered] is true when nothing was sent this time because of an earlier rejection.
+ */
+class SmbAuthException(message: String, cause: Throwable? = null, val remembered: Boolean = false) : IOException(message, cause)
 
 /** Connecting was refused locally because the device isn't on the share's trusted network. */
 class SmbNetworkBlockedException(message: String, cause: Throwable? = null) : IOException(message, cause)
@@ -35,7 +38,8 @@ class SmbNetworkBlockedException(message: String, cause: Throwable? = null) : IO
  * - The server's NTLM identity is pinned on first sign-in; a server reporting a different identity is
  *   refused before the password-derived response is sent (see [PinningNtlmAuthenticator]).
  * - After the server rejects a login, no further attempts are made with the same credentials until the
- *   user tests or re-adds the share, so a stale password can't trigger an account lockout.
+ *   user tests or re-adds the share, so a stale password can't trigger an account lockout. The rejection
+ *   is also saved ([persistAuthRejected]), so background scans in a new process don't try again either.
  */
 class SmbConnectionManager(
     /** Looks up credentials for a share. Called from background threads; may block. */
@@ -46,6 +50,8 @@ class SmbConnectionManager(
     private val localNetworkAllowed: () -> Boolean = { true },
     /** Persists a server identity seen on the first sign-in to a share that had none pinned. */
     private val pinServerIdentity: (SmbLocation, ServerIdentity) -> Unit = { _, _ -> },
+    /** Saves (true) or clears (false) a share's rejected-credentials flag. */
+    private val persistAuthRejected: (SmbLocation, Boolean) -> Unit = { _, _ -> },
 ) {
     private val client = SMBClient(
         SmbConfig.builder()
@@ -83,7 +89,8 @@ class SmbConnectionManager(
                 throw SmbAuthException("The saved password for ${location.share} can't be decrypted (was the app restored from a backup?). Remove and re-add this share.")
             }
             if (creds.requiresTrustedNetwork) networkGuard(location, creds)?.let { throw SmbNetworkBlockedException(it) }
-            authFailures[failureKey(location, creds)]?.let { throw SmbAuthException(it) }
+            authFailures[failureKey(location, creds)]?.let { throw SmbAuthException(it, remembered = true) }
+            if (creds.authRejected) throw SmbAuthException(rejectedMessage(location), remembered = true)
         }
 
         val key = key(location, creds)
@@ -108,8 +115,9 @@ class SmbConnectionManager(
                 val session = try {
                     connection.authenticate(auth)
                 } catch (e: SMBApiException) {
-                    val message = "Sign-in to ${location.host} was rejected (${e.status}). Check the username and password, then test the share again in Sources."
+                    val message = rejectedMessage(location, e.status.toString())
                     authFailures[failureKey(location, creds)] = message
+                    if (explicit == null) persistAuthRejected(location, true)
                     throw SmbAuthException(message, e)
                 } catch (e: SMBRuntimeException) {
                     val mismatch = generateSequence<Throwable>(e) { it.cause }.filterIsInstance<ServerIdentityMismatchException>().firstOrNull()
@@ -151,7 +159,12 @@ class SmbConnectionManager(
     /** Allows sign-in attempts again after the user re-enters or re-tests credentials. */
     fun clearAuthFailures(location: SmbLocation) {
         authFailures.keys.removeIf { matchesShare(it, location) }
+        persistAuthRejected(location, false)
     }
+
+    private fun rejectedMessage(location: SmbLocation, status: String? = null) =
+        "Sign-in to ${location.host} was rejected${status?.let { " ($it)" }.orEmpty()}. " +
+            "Check the username and password, then test the share again in Sources."
 
     @Throws(IOException::class)
     fun openRead(location: SmbLocation): File = withRetry(location) { share ->
