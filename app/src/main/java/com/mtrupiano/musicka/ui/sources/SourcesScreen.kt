@@ -7,10 +7,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -27,7 +29,6 @@ import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -70,6 +71,7 @@ import com.mtrupiano.musicka.data.db.TrustedNetworkEntity
 import com.mtrupiano.musicka.data.smb.SmbCredentials
 import com.mtrupiano.musicka.data.smb.SmbLocation
 import com.mtrupiano.musicka.ui.SourcesViewModel
+import com.mtrupiano.musicka.ui.components.countOf
 import com.mtrupiano.musicka.ui.library.ScanBanner
 import kotlinx.coroutines.launch
 
@@ -108,7 +110,7 @@ fun SourcesScreen(vm: SourcesViewModel) {
                     if (sources?.none { it.type == SourceType.MEDIA_STORE } == true) {
                         DropdownMenuItem(text = { Text("Device music") }, leadingIcon = { Icon(Icons.Filled.PhoneAndroid, null) }, onClick = { addMenu = false; vm.addDeviceMusic() })
                     }
-                    DropdownMenuItem(text = { Text("Folder (incl. USB / SD card)") }, leadingIcon = { Icon(Icons.Filled.FolderOpen, null) }, onClick = { addMenu = false; pickFolder.launch(null) })
+                    DropdownMenuItem(text = { Text("Folder, USB drive or SD card") }, leadingIcon = { Icon(Icons.Filled.FolderOpen, null) }, onClick = { addMenu = false; pickFolder.launch(null) })
                     DropdownMenuItem(text = { Text("Network share (SMB)") }, leadingIcon = { Icon(Icons.Filled.Dns, null) }, onClick = { addMenu = false; addSmb = true })
                 }
             }
@@ -125,7 +127,7 @@ fun SourcesScreen(vm: SourcesViewModel) {
                 items(list, key = { it.id }) { s ->
                     SourceRow(
                         s,
-                        networks = trusted[s.id].orEmpty(),
+                        hasTrustedNetworks = !trusted[s.id].isNullOrEmpty(),
                         scanning = scan.running && scan.sourceName == s.name,
                         onRescan = { if (s.type == SourceType.SMB) withPermissions(LOCAL_NETWORK) { vm.rescan(s) } else vm.rescan(s) },
                         onToggle = { vm.setEnabled(s, it) },
@@ -169,12 +171,15 @@ fun SourcesScreen(vm: SourcesViewModel) {
         AlertDialog(
             onDismissRequest = { confirmRemove = null },
             title = { Text("Remove “${s.name}”?") },
-            text = { Text("Its ${s.trackCount} tracks will be removed from the library and playlists. Files are not deleted.") },
+            text = { Text("Its ${countOf(s.trackCount, "track")} will be removed from the library and playlists. Files are not deleted.") },
             confirmButton = { TextButton(onClick = { vm.remove(s); confirmRemove = null }) { Text("Remove") } },
             dismissButton = { TextButton(onClick = { confirmRemove = null }) { Text("Cancel") } },
         )
     }
 }
+
+/** For text buttons inside a dialog's body, so their labels start on the same line as its text. */
+private val InlineButtonPadding = PaddingValues(vertical = 8.dp)
 
 /** Permissions needed to reach a share on the local network (empty before Android 17). */
 private val LOCAL_NETWORK = LocalNetworkPermission.toRequest
@@ -205,7 +210,7 @@ private fun rememberPermissionGate(): (Array<String>, () -> Unit) -> Unit {
 @Composable
 private fun SourceRow(
     s: SourceEntity,
-    networks: List<TrustedNetworkEntity>,
+    hasTrustedNetworks: Boolean,
     scanning: Boolean,
     onRescan: () -> Unit,
     onToggle: (Boolean) -> Unit,
@@ -220,54 +225,47 @@ private fun SourceRow(
         SourceType.LOCAL_FOLDER -> Icons.Filled.FolderOpen
         SourceType.SMB -> Icons.Filled.Dns
     }
-    val subtitle = buildString {
-        when (s.type) {
-            SourceType.MEDIA_STORE -> append("All music indexed by Android")
-            SourceType.LOCAL_FOLDER -> append("Folder")
-            SourceType.SMB -> append(s.uri.removePrefix("smb://"))
+    // Only when it says more than the name does.
+    val address = s.uri.removePrefix("smb://").takeIf { s.type == SourceType.SMB && it != s.name }
+    val status = buildString {
+        append(countOf(s.trackCount, "track"))
+        s.lastScanAt?.let {
+            val ago = System.currentTimeMillis() - it
+            append(", scanned ${if (ago < DateUtils.MINUTE_IN_MILLIS) "just now" else DateUtils.getRelativeTimeSpanString(it)}")
         }
-        append(" · ${s.trackCount} tracks")
-        s.lastScanAt?.let { append(" · scanned ${DateUtils.getRelativeTimeSpanString(it)}") }
     }
-    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
-        ListItem(
-            headlineContent = { Text(s.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            supportingContent = {
-                Column {
-                    Text(subtitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    if (needsTrust) {
-                        if (networks.isNotEmpty()) {
-                            val names = networks.map { it.label }
-                            val text = if (names.size <= 2) names.joinToString(" or ") else "${names.first()} and ${names.size - 1} other networks"
-                            Text("Signs in only on $text", style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        } else {
-                            Text("Not tied to a network: won't sign in until you trust one", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                        }
-                    }
-                    s.lastScanError?.let { Text("Last scan failed: $it", color = MaterialTheme.colorScheme.error, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+    ListItem(
+        headlineContent = { Text(s.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        supportingContent = {
+            Column {
+                address?.let { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                Text(status, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (needsTrust && !hasTrustedNetworks) {
+                    Text("Won't sign in until you trust a network", color = MaterialTheme.colorScheme.error)
                 }
-            },
-            leadingContent = { if (scanning) CircularProgressIndicator(Modifier.padding(2.dp)) else Icon(icon, null) },
-            trailingContent = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Switch(checked = s.enabled, onCheckedChange = onToggle)
-                    Box {
-                        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
-                        DropdownMenu(menu, { menu = false }) {
-                            DropdownMenuItem(text = { Text("Rescan") }, leadingIcon = { Icon(Icons.Filled.Refresh, null) }, onClick = { menu = false; onRescan() })
-                            if (s.type == SourceType.SMB) {
-                                DropdownMenuItem(text = { Text("Edit") }, leadingIcon = { Icon(Icons.Filled.Edit, null) }, enabled = !scanning, onClick = { menu = false; onEdit() })
-                            }
-                            if (needsTrust) {
-                                DropdownMenuItem(text = { Text("Trusted networks") }, leadingIcon = { Icon(Icons.Filled.Wifi, null) }, onClick = { menu = false; onTrustedNetworks() })
-                            }
-                            DropdownMenuItem(text = { Text("Remove") }, leadingIcon = { Icon(Icons.Filled.Delete, null) }, onClick = { menu = false; onRemove() })
+                s.lastScanError?.let { Text("Last scan failed: $it", color = MaterialTheme.colorScheme.error, maxLines = 3, overflow = TextOverflow.Ellipsis) }
+            }
+        },
+        leadingContent = { if (scanning) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp) else Icon(icon, null) },
+        trailingContent = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Switch(checked = s.enabled, onCheckedChange = onToggle)
+                Box {
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
+                    DropdownMenu(menu, { menu = false }) {
+                        DropdownMenuItem(text = { Text("Rescan") }, leadingIcon = { Icon(Icons.Filled.Refresh, null) }, onClick = { menu = false; onRescan() })
+                        if (s.type == SourceType.SMB) {
+                            DropdownMenuItem(text = { Text("Edit") }, leadingIcon = { Icon(Icons.Filled.Edit, null) }, enabled = !scanning, onClick = { menu = false; onEdit() })
                         }
+                        if (needsTrust) {
+                            DropdownMenuItem(text = { Text("Trusted networks") }, leadingIcon = { Icon(Icons.Filled.Wifi, null) }, onClick = { menu = false; onTrustedNetworks() })
+                        }
+                        DropdownMenuItem(text = { Text("Remove") }, leadingIcon = { Icon(Icons.Filled.Delete, null) }, onClick = { menu = false; onRemove() })
                     }
                 }
-            },
-        )
-    }
+            }
+        },
+    )
 }
 
 @Composable
@@ -319,7 +317,7 @@ private fun SmbDialog(
                 OutlinedTextField(domain, { domain = it }, label = { Text("Domain / workgroup (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(name, { name = it }, label = { Text("Display name (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(enabled = location() != null && !testing, onClick = {
+                    TextButton(enabled = location() != null && !testing, contentPadding = InlineButtonPadding, onClick = {
                         val loc = location() ?: return@TextButton
                         testing = true
                         status = null
@@ -385,7 +383,7 @@ private fun TrustedNetworksDialog(
         current = vm.currentNetwork()
         checked = true
     }
-    val currentTrusted = current?.let { c -> networks.any { it.networkId == c.id } } == true
+    val currentTrusted = current?.let { c -> networks.any { NetworkIdentity.matches(it.networkId, c) } } == true
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -393,7 +391,7 @@ private fun TrustedNetworksDialog(
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "Musicka only sends this share's password on these networks. Add each network you reach it from, such as home Wi-Fi and a VPN back home. Only trust networks you control.",
+                    "Musicka only sends this share's password on these networks. Only trust networks you control.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -402,7 +400,7 @@ private fun TrustedNetworksDialog(
                 }
                 networks.forEach { n ->
                     val legacy = n.networkId.startsWith(NetworkIdentity.LEGACY_SSID_PREFIX)
-                    val here = n.networkId == current?.id
+                    val here = current?.let { NetworkIdentity.matches(n.networkId, it) } == true
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(n.label, style = MaterialTheme.typography.bodyMedium)
@@ -421,7 +419,7 @@ private fun TrustedNetworksDialog(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    !currentTrusted -> TextButton(onClick = onTrustCurrent) {
+                    !currentTrusted -> TextButton(onClick = onTrustCurrent, contentPadding = InlineButtonPadding) {
                         Icon(Icons.Filled.Add, null)
                         Text("Trust this network: ${current!!.label}", Modifier.padding(start = 8.dp))
                     }
@@ -429,11 +427,11 @@ private fun TrustedNetworksDialog(
                 if (source.serverIdentity != null) {
                     HorizontalDivider()
                     Text(
-                        "This share's server identity is pinned. If you replaced or renamed the server, forget it and the next sign-in on a trusted network will pin the new one.",
+                        "If you replaced or renamed the server, forget it here. Musicka remembers the new one the next time it signs in.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    TextButton(onClick = { vm.forgetServerIdentity(source) }) { Text("Forget server") }
+                    TextButton(onClick = { vm.forgetServerIdentity(source) }, contentPadding = InlineButtonPadding) { Text("Forget server") }
                 }
             }
         },

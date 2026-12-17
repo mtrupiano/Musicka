@@ -39,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -88,6 +89,9 @@ fun formatDuration(ms: Long): String {
     return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, s) else String.format(Locale.US, "%d:%02d", m, s)
 }
 
+/** "1 track", "12 tracks". */
+fun countOf(n: Int, noun: String): String = if (n == 1) "1 $noun" else "$n ${noun}s"
+
 @Composable
 fun HiResBadge(sampleRate: Int?, bitsPerSample: Int?, modifier: Modifier = Modifier) {
     if (!AudioFormats.isHiRes(sampleRate, bitsPerSample)) return
@@ -97,7 +101,7 @@ fun HiResBadge(sampleRate: Int?, bitsPerSample: Int?, modifier: Modifier = Modif
         shape = RoundedCornerShape(4.dp),
         modifier = modifier,
     ) {
-        Text("HI-RES", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp))
+        Text("HI-RES", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp))
     }
 }
 
@@ -180,7 +184,7 @@ private fun MenuItem(label: String, icon: ImageVector?, onClick: () -> Unit) {
 }
 
 @Composable
-fun EmptyState(icon: ImageVector, title: String, body: String, modifier: Modifier = Modifier, action: (@Composable () -> Unit)? = null) {
+fun EmptyState(icon: ImageVector, title: String, body: String? = null, modifier: Modifier = Modifier, action: (@Composable () -> Unit)? = null) {
     Column(
         modifier.fillMaxSize().padding(32.dp),
         verticalArrangement = Arrangement.Center,
@@ -188,9 +192,11 @@ fun EmptyState(icon: ImageVector, title: String, body: String, modifier: Modifie
     ) {
         Icon(icon, contentDescription = null, modifier = Modifier.size(56.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.size(16.dp))
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.size(8.dp))
-        Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+        if (body != null) {
+            Spacer(Modifier.size(8.dp))
+            Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        }
         if (action != null) {
             Spacer(Modifier.size(16.dp))
             action()

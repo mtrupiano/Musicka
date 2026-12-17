@@ -40,7 +40,7 @@ fun SearchScreen(vm: SearchViewModel, currentId: Long?) {
             modifier = Modifier.fillMaxWidth().padding(16.dp),
         )
         if (query.isNotBlank() && results.isEmpty()) {
-            EmptyState(Icons.Filled.Search, "No matches", "Nothing in your library matches “$query”.")
+            EmptyState(Icons.Filled.Search, "No matches for “${query.trim()}”")
         } else {
             LazyColumn(Modifier.fillMaxSize()) {
                 itemsIndexed(results, key = { _, t -> t.id }) { i, t ->

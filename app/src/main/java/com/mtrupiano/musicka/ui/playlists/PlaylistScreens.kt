@@ -55,6 +55,7 @@ import com.mtrupiano.musicka.ui.components.Artwork
 import com.mtrupiano.musicka.ui.components.EmptyState
 import com.mtrupiano.musicka.ui.components.ExtraAction
 import com.mtrupiano.musicka.ui.components.TrackRow
+import com.mtrupiano.musicka.ui.components.countOf
 import com.mtrupiano.musicka.ui.components.formatDuration
 import com.mtrupiano.musicka.ui.library.DetailScaffold
 import com.mtrupiano.musicka.ui.library.PlayShuffleRow
@@ -81,7 +82,7 @@ fun PlaylistsScreen(vm: PlaylistsViewModel, onOpen: (Long) -> Unit) {
                         items(list, key = { it.id }) { p ->
                             ListItem(
                                 headlineContent = { Text(p.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                supportingContent = { Text("${p.trackCount} tracks · ${formatDuration(p.durationMs)}") },
+                                supportingContent = { Text("${countOf(p.trackCount, "track")} · ${formatDuration(p.durationMs)}") },
                                 leadingContent = { Artwork(p.artworkUri, Modifier.size(48.dp), placeholder = Icons.AutoMirrored.Filled.QueueMusic) },
                                 modifier = Modifier.clickable { onOpen(p.id) },
                             )
@@ -187,7 +188,7 @@ fun AddToPlaylistDialog(viewModel: PlaylistsViewModel, trackIds: List<Long>, onD
                     items(playlists.orEmpty(), key = { it.id }) { p ->
                         ListItem(
                             headlineContent = { Text(p.name) },
-                            supportingContent = { Text("${p.trackCount} tracks") },
+                            supportingContent = { Text(countOf(p.trackCount, "track")) },
                             modifier = Modifier.clickable {
                                 viewModel.addTo(p.id, trackIds)
                                 onDone("Added to ${p.name}")

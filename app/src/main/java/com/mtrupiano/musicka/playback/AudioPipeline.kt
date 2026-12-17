@@ -10,7 +10,7 @@ enum class BitPerfectStatus(val label: String) {
     OFF("Off"),
     UNSUPPORTED_DEVICE("Not available on this output"),
     NO_MATCHING_FORMAT("DAC doesn't support this format"),
-    ACTIVE("Bit-perfect"),
+    ACTIVE("On"),
 }
 
 /** What the audio engine is actually doing, shown on the Now Playing screen. */

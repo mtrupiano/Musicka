@@ -24,7 +24,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Pause
@@ -82,7 +81,7 @@ fun MiniPlayer(connection: PlaybackConnection, onOpen: () -> Unit) {
                 modifier = Modifier.fillMaxWidth().height(2.dp),
                 drawStopIndicator = {},
             )
-            Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Artwork(np.artworkUri, Modifier.size(44.dp), corner = 6.dp)
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                     Text(np.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -141,7 +140,7 @@ fun NowPlayingScreen(
             Text(np.title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(4.dp))
             Text(
-                listOf(np.artist, np.album).filter { it.isNotBlank() }.joinToString(" — "),
+                listOf(np.artist, np.album).filter { it.isNotBlank() }.joinToString(" · "),
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -223,10 +222,9 @@ private fun FormatChip(text: String, hiRes: Boolean, bitPerfect: Boolean, onClic
         modifier = Modifier.clickable(onClick = onClick),
     ) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Icon(Icons.Filled.GraphicEq, contentDescription = null, modifier = Modifier.size(16.dp))
             Text(text, style = MaterialTheme.typography.labelLarge)
             if (hiRes) HiResBadge(96_000, 24)
-            if (bitPerfect) Text("· bit-perfect", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            if (bitPerfect) Text("Bit-perfect", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -242,7 +240,7 @@ private fun SignalPath(audio: com.mtrupiano.musicka.playback.AudioPipelineState)
             Text("Signal path", style = MaterialTheme.typography.titleSmall)
             DetailRow("Decoder", audio.decoderName ?: "—")
             DetailRow("Source", listOfNotNull(audio.inputMime, audio.inputSampleRate?.let { AudioFormats.formatSampleRate(it) }, audio.inputChannels?.let { "${it}ch" }).joinToString(" · ").ifEmpty { "—" })
-            DetailRow("AudioTrack", audio.outputDescription ?: "—")
+            DetailRow("Output format", audio.outputDescription ?: "—")
             DetailRow("Output device", audio.outputDevice ?: "Device speaker / default")
             DetailRow("Bit-perfect", audio.bitPerfect.label + (audio.mixerFormat?.let { " ($it)" } ?: ""))
             if (audio.underruns > 0) DetailRow("Underruns", audio.underruns.toString())

@@ -41,17 +41,17 @@ fun SettingsScreen(vm: SettingsViewModel) {
             SectionHeader("Audio quality")
             ToggleRow(
                 "Bit-perfect USB output",
-                "Bypass Android's mixer and resampler when a USB DAC is connected, so it receives the file's original samples at the native sample rate. Android 14+; the DAC has to support the format. System sounds are muted on the DAC while this is active.",
+                "Sends the file's original samples to a USB DAC, bypassing Android's mixer. The DAC has to support the format, and it won't play system sounds.",
                 audio.bitPerfectUsb,
             ) { v -> vm.update { it.copy(bitPerfectUsb = v) } }
             ToggleRow(
                 "High-resolution output",
-                "Send 24-bit and 32-bit sources to the audio system as 32-bit float instead of truncating them to 16-bit. Float holds 24-bit samples exactly.",
+                "Plays 24-bit and 32-bit files as 32-bit float instead of cutting them to 16-bit.",
                 audio.floatOutput,
             ) { v -> vm.update { it.copy(floatOutput = v) } }
             ToggleRow(
                 "Prefer FFmpeg decoders",
-                "Decode FLAC, ALAC, MP3, Vorbis, Opus and others with the built-in FFmpeg library instead of the phone's decoders. Output is consistent and keeps full bit depth on every device.",
+                "Decodes FLAC, ALAC, MP3, Vorbis, Opus and others with FFmpeg instead of the phone's decoders, at full bit depth.",
                 audio.preferFfmpeg,
             ) { v -> vm.update { it.copy(preferFfmpeg = v) } }
 
@@ -61,12 +61,12 @@ fun SettingsScreen(vm: SettingsViewModel) {
             if (scan.interval != ScanInterval.OFF) {
                 ToggleRow(
                     "Only while charging",
-                    "Wait until the phone is charging before scanning.",
+                    null,
                     scan.chargingOnly,
                 ) { v -> vm.updateScan { it.copy(chargingOnly = v) } }
                 ToggleRow(
                     "Only on Wi-Fi",
-                    "Don't scan over mobile data. Leave this off to scan a home share over a VPN while away.",
+                    "Leave this off to scan a home share over a VPN on mobile data.",
                     scan.wifiOnly,
                 ) { v -> vm.updateScan { it.copy(wifiOnly = v) } }
             }
@@ -79,7 +79,7 @@ fun SettingsScreen(vm: SettingsViewModel) {
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
             Text(
-                "Not yet supported (skipped when scanning): " + AudioFormats.UNSUPPORTED_EXTENSIONS.sorted().joinToString(", ") { ".$it" } + ".",
+                "Not supported, skipped when scanning: " + AudioFormats.UNSUPPORTED_EXTENSIONS.sorted().joinToString(", ") { ".$it" } + ".",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(16.dp),
@@ -94,8 +94,8 @@ private fun IntervalRow(interval: ScanInterval, nextScan: Long?, onChange: (Scan
     val body = if (interval == ScanInterval.OFF) {
         "New music on your sources is only added when you rescan in Sources."
     } else {
-        "Adds new music from your sources automatically. Network shares are only scanned on their trusted networks." +
-            (nextScan?.let { " Next scan ${DateUtils.getRelativeTimeSpanString(it, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)}." } ?: "")
+        "Network shares are only scanned on their trusted networks." +
+            (nextScan?.let { " Next scan: ${DateUtils.getRelativeTimeSpanString(it, System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS)}." } ?: "")
     }
     ListItem(
         headlineContent = { Text("Rescan library") },
@@ -119,10 +119,10 @@ private fun SectionHeader(text: String) {
 }
 
 @Composable
-private fun ToggleRow(title: String, body: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun ToggleRow(title: String, body: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
     ListItem(
         headlineContent = { Text(title) },
-        supportingContent = { Text(body) },
+        supportingContent = body?.let { { Text(it) } },
         trailingContent = { Switch(checked = checked, onCheckedChange = onChange) },
     )
 }

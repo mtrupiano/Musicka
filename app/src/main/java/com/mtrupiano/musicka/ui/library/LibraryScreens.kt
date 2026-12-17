@@ -93,6 +93,7 @@ import com.mtrupiano.musicka.ui.components.sectionLetter
 import com.mtrupiano.musicka.ui.components.Artwork
 import com.mtrupiano.musicka.ui.components.EmptyState
 import com.mtrupiano.musicka.ui.components.TrackRow
+import com.mtrupiano.musicka.ui.components.countOf
 import com.mtrupiano.musicka.ui.components.formatDuration
 import kotlinx.coroutines.launch
 
@@ -145,9 +146,13 @@ fun LibraryScreen(
 fun ScanBanner(scan: ScanState) {
     if (!scan.running) return
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-        val detail = if (scan.total > 0) "${scan.processed} / ${scan.total}" else if (scan.processed > 0) "${scan.processed} found" else ""
+        val progress = when {
+            scan.total > 0 -> "${scan.phase.orEmpty()} ${scan.processed} / ${scan.total}"
+            scan.processed > 0 -> "${countOf(scan.processed, "file")} found"
+            else -> scan.phase.orEmpty()
+        }
         Text(
-            "Scanning ${scan.sourceName.orEmpty()} — ${scan.phase.orEmpty()} $detail",
+            "${scan.sourceName.orEmpty()}: $progress",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
@@ -184,7 +189,7 @@ private fun ScrollToTopOnNewResults(results: List<*>, filter: String, scrollToTo
 
 @Composable
 private fun NoMatches(filter: String) =
-    EmptyState(Icons.Filled.SearchOff, "No matches", "Nothing here matches “${filter.trim()}”.")
+    EmptyState(Icons.Filled.SearchOff, "No matches for “${filter.trim()}”")
 
 /** Compact pill-shaped text field for filtering a list in place. */
 @Composable
@@ -248,7 +253,7 @@ private fun SongsTab(vm: LibraryViewModel, songs: List<TrackEntity>?, filter: St
                     Box {
                         TextButton(onClick = { sortMenu = true }) {
                             Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
+                            Spacer(Modifier.width(8.dp))
                             Text(sort.label)
                         }
                         DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
@@ -278,7 +283,7 @@ private fun AlbumsTab(vm: LibraryViewModel, filter: String, onAlbum: (AlbumSumma
         LazyVerticalGrid(
             state = gridState,
             columns = GridCells.Adaptive(160.dp),
-            contentPadding = PaddingValues(12.dp),
+            contentPadding = PaddingValues(16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
             modifier = Modifier.fillMaxSize(),
@@ -292,7 +297,7 @@ private fun AlbumsTab(vm: LibraryViewModel, filter: String, onAlbum: (AlbumSumma
 fun AlbumTile(album: AlbumSummary, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Column(modifier.clickable(onClick = onClick)) {
         Artwork(album.artworkUri, Modifier.fillMaxWidth().aspectRatio(1f), corner = 12.dp, placeholder = Icons.Filled.Album)
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(8.dp))
         Text(album.album, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(
             listOfNotNull(album.albumArtist, album.year?.toString()).joinToString(" · "),
@@ -316,7 +321,7 @@ private fun ArtistsTab(vm: LibraryViewModel, filter: String, onArtist: (String) 
             items(list, key = ArtistSummary::name) { a ->
                 ListItem(
                     headlineContent = { Text(a.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    supportingContent = { Text("${a.albumCount} albums · ${a.trackCount} tracks") },
+                    supportingContent = { Text("${countOf(a.albumCount, "album")} · ${countOf(a.trackCount, "track")}") },
                     leadingContent = { Artwork(a.artworkUri, Modifier.size(48.dp), corner = 24.dp, placeholder = Icons.Filled.Person) },
                     modifier = Modifier.clickable { onArtist(a.name) },
                 )
@@ -336,9 +341,11 @@ private fun FoldersTab(vm: LibraryViewModel, filter: String, onFolder: (FolderSu
     FastScrollbar(rememberFastScrollTarget(listState), Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), state = listState) {
             items(list, key = { "${it.sourceId}/${it.folder}" }) { f ->
+                // Folder paths normally start with the source's name already.
+                val path = if (f.folder.startsWith(f.sourceName)) f.folder else "${f.sourceName}/${f.folder}"
                 ListItem(
                     headlineContent = { Text(f.folder.substringAfterLast('/').ifEmpty { f.folder.ifEmpty { "/" } }, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    supportingContent = { Text("${f.sourceName} · ${f.folder} · ${f.trackCount} tracks", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    supportingContent = { Text("${countOf(f.trackCount, "track")} · $path", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     leadingContent = { Icon(Icons.Filled.Folder, contentDescription = null) },
                     modifier = Modifier.clickable { onFolder(f) },
                 )
@@ -402,7 +409,7 @@ fun AlbumScreen(vm: AlbumViewModel, currentId: Long?, onBack: () -> Unit) {
                     )
                     val year = list.firstNotNullOfOrNull { it.year }
                     Text(
-                        listOfNotNull(year?.toString(), "${list.size} tracks", formatDuration(list.sumOf { it.durationMs })).joinToString(" · "),
+                        listOfNotNull(year?.toString(), countOf(list.size, "track"), formatDuration(list.sumOf { it.durationMs })).joinToString(" · "),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

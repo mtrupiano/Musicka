@@ -154,6 +154,7 @@ class NetworkIdentityTest {
         )
         val savedEarlier = "net:vpn2|addr=100.98.104.25/32|dns=100.100.100.100|dom=tail3c8ee6.ts.net"
         assertNull(decide(setOf(savedEarlier), tailscale, "nas", nas))
+        assertTrue(NetworkIdentity.matches(savedEarlier, tailscale))
         // A Wi-Fi network can't pass for a VPN that way.
         assertNotNull(decide(setOf("net:wifi|gw=192.168.1.1|sub=192.168.1.0/24|dom=null"), home.copy(id = "net:wifi|gw=192.168.1.1|sub=192.168.1.0/24")))
     }

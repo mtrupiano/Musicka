@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withTimeoutOrNull
 import java.net.Inet4Address
 import java.net.InetAddress
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Identifies the network the device is on, so SMB credentials are only sent on the network a share
@@ -104,7 +105,7 @@ class NetworkIdentity(context: Context) {
             callback?.let { runCatching { cm.unregisterNetworkCallback(it) } }
             register()
         }
-        withTimeoutOrNull(2_000) { updates.first { it > before } }
+        withTimeoutOrNull(2.seconds) { updates.first { it > before } }
         return current()
     }
 
@@ -194,6 +195,10 @@ class NetworkIdentity(context: Context) {
             return best?.tunnel == true
         }
 
+        /** Whether a saved network ID is [current]. VPNs saved before search domains were left out of the ID still match. */
+        fun matches(savedId: String, current: Current): Boolean =
+            savedId == current.id || (current.routes != null && savedId.substringBefore(VPN_DOMAINS) == current.id)
+
         fun decide(
             trusted: Collection<String>,
             current: Current?,
@@ -207,8 +212,7 @@ class NetworkIdentity(context: Context) {
             if (current == null) {
                 return "Not on Wi-Fi, Ethernet or a VPN. Musicka only signs in to network shares on networks you've trusted."
             }
-            // VPNs trusted before search domains were left out of the ID still match.
-            if (current.id in trusted || (current.routes != null && trusted.any { it.substringBefore(VPN_DOMAINS) == current.id })) {
+            if (trusted.any { matches(it, current) }) {
                 val routes = current.routes ?: return null
                 if (hostAddresses.isNullOrEmpty()) {
                     return "Couldn't look up $host over ${current.label}, so Musicka won't send its password."
