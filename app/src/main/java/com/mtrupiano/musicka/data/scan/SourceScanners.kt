@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import androidx.core.net.toUri
 import com.hierynomus.msfscc.FileAttributes
 import com.mtrupiano.musicka.data.db.SourceEntity
 import com.mtrupiano.musicka.data.db.TrackEntity
@@ -158,7 +159,7 @@ class MediaStoreScanner(private val context: Context) : SourceScanner {
         val row = candidate.extra as Row
         // MediaStore lacks sample rate and bit depth; probe the file for them (local, so cheap).
         val probed = runCatching {
-            context.contentResolver.openFileDescriptor(Uri.parse(candidate.uri), "r")?.let { pfd ->
+            context.contentResolver.openFileDescriptor(candidate.uri.toUri(), "r")?.let { pfd ->
                 FdMediaDataSource(pfd).use { TagReader.read(it, candidate.fileName) }
             }
         }.getOrNull()
@@ -187,7 +188,7 @@ class MediaStoreScanner(private val context: Context) : SourceScanner {
     }
 
     override fun readImage(uri: String): ByteArray? =
-        context.contentResolver.openInputStream(Uri.parse(uri))?.use { it.readBytes() }
+        context.contentResolver.openInputStream(uri.toUri())?.use { it.readBytes() }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -197,7 +198,7 @@ class MediaStoreScanner(private val context: Context) : SourceScanner {
 class SafScanner(private val context: Context) : SourceScanner {
 
     override suspend fun list(source: SourceEntity, onProgress: (Int) -> Unit): List<Candidate> {
-        val tree = Uri.parse(source.uri)
+        val tree = source.uri.toUri()
         val rootId = DocumentsContract.getTreeDocumentId(tree)
         val out = ArrayList<Candidate>()
         walk(tree, rootId, source.name, out, onProgress, depth = 0, visited = HashSet())
@@ -246,14 +247,14 @@ class SafScanner(private val context: Context) : SourceScanner {
     }
 
     override fun readTrack(source: SourceEntity, candidate: Candidate, art: ArtResolver): TrackEntity {
-        val tags = context.contentResolver.openFileDescriptor(Uri.parse(candidate.uri), "r")?.let { pfd ->
+        val tags = context.contentResolver.openFileDescriptor(candidate.uri.toUri(), "r")?.let { pfd ->
             FdMediaDataSource(pfd).use { TagReader.read(it, candidate.fileName) }
         } ?: throw IOException("Cannot open ${candidate.fileName}")
         return buildTrack(source, candidate, tags, art.resolve(tags.picture, candidate.folderArtUri))
     }
 
     override fun readImage(uri: String): ByteArray? =
-        context.contentResolver.openInputStream(Uri.parse(uri))?.use { it.readBytes() }
+        context.contentResolver.openInputStream(uri.toUri())?.use { it.readBytes() }
 }
 
 // ---------------------------------------------------------------------------------------------

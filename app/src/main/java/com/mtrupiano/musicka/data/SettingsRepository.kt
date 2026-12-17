@@ -1,6 +1,7 @@
 package com.mtrupiano.musicka.data
 
 import android.content.Context
+import androidx.core.content.edit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -56,21 +57,30 @@ class SettingsRepository(context: Context) {
 
     fun updateScan(transform: (ScanSettings) -> ScanSettings) {
         val next = transform(_scan.value)
-        prefs.edit()
-            .putString("scanInterval", next.interval.name)
-            .putBoolean("scanChargingOnly", next.chargingOnly)
-            .putBoolean("scanWifiOnly", next.wifiOnly)
-            .apply()
+        prefs.edit {
+            putString("scanInterval", next.interval.name)
+            putBoolean("scanChargingOnly", next.chargingOnly)
+            putBoolean("scanWifiOnly", next.wifiOnly)
+        }
         _scan.value = next
+    }
+
+    private val _artistAlbumGrid = MutableStateFlow(prefs.getBoolean("artistAlbumGrid", false))
+    /** Show an artist's albums as a grid of covers rather than a list. */
+    val artistAlbumGrid: StateFlow<Boolean> = _artistAlbumGrid.asStateFlow()
+
+    fun setArtistAlbumGrid(grid: Boolean) {
+        prefs.edit { putBoolean("artistAlbumGrid", grid) }
+        _artistAlbumGrid.value = grid
     }
 
     fun update(transform: (AudioSettings) -> AudioSettings) {
         val next = transform(_audio.value)
-        prefs.edit()
-            .putBoolean("preferFfmpeg", next.preferFfmpeg)
-            .putBoolean("floatOutput", next.floatOutput)
-            .putBoolean("bitPerfectUsb", next.bitPerfectUsb)
-            .apply()
+        prefs.edit {
+            putBoolean("preferFfmpeg", next.preferFfmpeg)
+            putBoolean("floatOutput", next.floatOutput)
+            putBoolean("bitPerfectUsb", next.bitPerfectUsb)
+        }
         _audio.value = next
     }
 }

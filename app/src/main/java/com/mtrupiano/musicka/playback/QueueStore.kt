@@ -1,6 +1,7 @@
 package com.mtrupiano.musicka.playback
 
 import android.content.Context
+import androidx.core.content.edit
 
 /** Persists the play queue so it survives process death. */
 class QueueStore(context: Context) {
@@ -9,13 +10,13 @@ class QueueStore(context: Context) {
     data class Saved(val trackIds: List<Long>, val currentId: Long?, val positionMs: Long, val shuffle: Boolean, val repeatMode: Int)
 
     fun save(saved: Saved) {
-        prefs.edit()
-            .putString("ids", saved.trackIds.joinToString(","))
-            .putLong("current", saved.currentId ?: -1)
-            .putLong("position", saved.positionMs)
-            .putBoolean("shuffle", saved.shuffle)
-            .putInt("repeat", saved.repeatMode)
-            .apply()
+        prefs.edit {
+            putString("ids", saved.trackIds.joinToString(","))
+            putLong("current", saved.currentId ?: -1)
+            putLong("position", saved.positionMs)
+            putBoolean("shuffle", saved.shuffle)
+            putInt("repeat", saved.repeatMode)
+        }
     }
 
     fun load(): Saved? {

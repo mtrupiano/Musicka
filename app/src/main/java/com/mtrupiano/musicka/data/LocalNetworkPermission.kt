@@ -1,6 +1,7 @@
 package com.mtrupiano.musicka.data
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
@@ -11,6 +12,8 @@ import android.os.Build
  * versions don't have the permission at all (it can never be granted there), so it counts as granted.
  */
 object LocalNetworkPermission {
+    // Inlined at compile time, and only requested or checked when [required].
+    @SuppressLint("InlinedApi")
     const val PERMISSION = Manifest.permission.ACCESS_LOCAL_NETWORK
 
     /** First API level that enforces [PERMISSION] (Android 17). */

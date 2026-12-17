@@ -29,10 +29,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
@@ -42,8 +42,10 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Sort
+import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
@@ -54,7 +56,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -126,7 +127,7 @@ fun LibraryScreen(
             }
         }
         if (librarySize == 0 && !scan.running) {
-            EmptyState(Icons.Filled.LibraryMusic, "No music yet", "Add your device's music, a folder, or a network share.") {
+            EmptyState(Icons.Filled.LibraryMusic, "No music yet", body = "Add your device's music, a folder, or a network share.") {
                 Button(onClick = onAddSources) { Text("Add sources") }
             }
             return@Column
@@ -294,13 +295,18 @@ private fun AlbumsTab(vm: LibraryViewModel, filter: String, onAlbum: (AlbumSumma
 }
 
 @Composable
-fun AlbumTile(album: AlbumSummary, modifier: Modifier = Modifier, onClick: () -> Unit) {
+fun AlbumTile(
+    album: AlbumSummary,
+    modifier: Modifier = Modifier,
+    subtitle: String = listOfNotNull(album.albumArtist, album.year?.toString()).joinToString(" · "),
+    onClick: () -> Unit,
+) {
     Column(modifier.clickable(onClick = onClick)) {
         Artwork(album.artworkUri, Modifier.fillMaxWidth().aspectRatio(1f), corner = 12.dp, placeholder = Icons.Filled.Album)
         Spacer(Modifier.height(8.dp))
         Text(album.album, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(
-            listOfNotNull(album.albumArtist, album.year?.toString()).joinToString(" · "),
+            subtitle,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
@@ -360,10 +366,10 @@ private fun FoldersTab(vm: LibraryViewModel, filter: String, onFolder: (FolderSu
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun DetailScaffold(title: String, onBack: () -> Unit, actions: @Composable () -> Unit = {}, content: @Composable () -> Unit) {
+fun DetailScaffold(title: String, onBack: () -> Unit, actions: @Composable () -> Unit = {}, titleMaxLines: Int = 1, content: @Composable () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         TopAppBar(
-            title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            title = { Text(title, maxLines = titleMaxLines, overflow = TextOverflow.Ellipsis) },
             navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") } },
             actions = { actions() },
         )
@@ -392,26 +398,27 @@ fun PlayShuffleRow(tracks: List<TrackEntity>) {
 fun AlbumScreen(vm: AlbumViewModel, currentId: Long?, onBack: () -> Unit) {
     val tracks by vm.tracks.collectAsStateWithLifecycle()
     val actions = LocalTrackActions.current
-    DetailScaffold(vm.album, onBack) {
+    DetailScaffold(vm.album, onBack, titleMaxLines = 2) {
         val list = tracks ?: return@DetailScaffold Loading()
         val multiDisc = list.mapNotNull { it.discNumber }.distinct().size > 1
         LazyColumn(Modifier.fillMaxSize()) {
             item {
-                Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Artwork(list.firstNotNullOfOrNull { it.artworkUri }, Modifier.size(240.dp), corner = 16.dp, placeholder = Icons.Filled.Album)
-                    Spacer(Modifier.height(16.dp))
-                    Text(vm.album, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         vm.albumArtist,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.clickable { actions.openArtist(vm.albumArtist) },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        // A long artist name gives way to the rest of the summary.
+                        modifier = Modifier.weight(1f, fill = false).clickable { actions.openArtist(vm.albumArtist) }.padding(vertical = 8.dp),
                     )
                     val year = list.firstNotNullOfOrNull { it.year }
                     Text(
-                        listOfNotNull(year?.toString(), countOf(list.size, "track"), formatDuration(list.sumOf { it.durationMs })).joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall,
+                        listOfNotNull(year?.toString(), countOf(list.size, "track"), formatDuration(list.sumOf { it.durationMs })).joinToString("") { " · $it" },
+                        style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
                     )
                 }
                 PlayShuffleRow(list)
@@ -430,27 +437,81 @@ fun AlbumScreen(vm: AlbumViewModel, currentId: Long?, onBack: () -> Unit) {
     }
 }
 
+/** An artist's albums, oldest first, as a list or a grid of covers, under an entry that opens all of their tracks. */
 @Composable
-fun ArtistScreen(vm: ArtistViewModel, currentId: Long?, onAlbum: (AlbumSummary) -> Unit, onBack: () -> Unit) {
+fun ArtistScreen(vm: ArtistViewModel, onAllTracks: (String) -> Unit, onAlbum: (AlbumSummary) -> Unit, onBack: () -> Unit) {
     val albums by vm.albums.collectAsStateWithLifecycle()
     val tracks by vm.tracks.collectAsStateWithLifecycle()
+    val grid by vm.albumGrid.collectAsStateWithLifecycle()
+    DetailScaffold(
+        vm.name,
+        onBack,
+        actions = {
+            IconButton(onClick = { vm.setAlbumGrid(!grid) }) {
+                if (grid) Icon(Icons.AutoMirrored.Filled.ViewList, contentDescription = "Show albums as a list")
+                else Icon(Icons.Filled.GridView, contentDescription = "Show albums as a grid")
+            }
+        },
+    ) {
+        val albumList = albums ?: return@DetailScaffold Loading()
+        val trackCount = tracks?.size ?: return@DetailScaffold Loading()
+        if (grid) {
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(160.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                item(key = "all-tracks", span = { GridItemSpan(maxLineSpan) }) {
+                    // The grid already insets its items, so this row brings no side padding of its own.
+                    Row(Modifier.fillMaxWidth().clickable { onAllTracks(vm.name) }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        AllTracksArtwork()
+                        Column(Modifier.padding(start = 16.dp)) {
+                            Text("All tracks", style = MaterialTheme.typography.bodyLarge)
+                            Text(countOf(trackCount, "track"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+                items(albumList, key = { "album:${it.album}" }) { a -> AlbumTile(a, subtitle = albumDetails(a)) { onAlbum(a) } }
+            }
+        } else {
+            LazyColumn(Modifier.fillMaxSize()) {
+                item(key = "all-tracks") {
+                    ListItem(
+                        headlineContent = { Text("All tracks") },
+                        supportingContent = { Text(countOf(trackCount, "track")) },
+                        leadingContent = { AllTracksArtwork() },
+                        modifier = Modifier.clickable { onAllTracks(vm.name) },
+                    )
+                }
+                items(albumList, key = { "album:${it.album}" }) { a ->
+                    ListItem(
+                        headlineContent = { Text(a.album, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        supportingContent = { Text(albumDetails(a)) },
+                        leadingContent = { Artwork(a.artworkUri, Modifier.size(56.dp), placeholder = Icons.Filled.Album) },
+                        modifier = Modifier.clickable { onAlbum(a) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AllTracksArtwork() = Artwork(null, Modifier.size(56.dp), placeholder = Icons.Filled.LibraryMusic)
+
+/** "2018 · 10 tracks", for where the artist is already on screen. */
+private fun albumDetails(a: AlbumSummary) = listOfNotNull(a.year?.toString(), countOf(a.trackCount, "track")).joinToString(" · ")
+
+@Composable
+fun ArtistTracksScreen(vm: ArtistViewModel, currentId: Long?, onBack: () -> Unit) {
+    val tracks by vm.tracks.collectAsStateWithLifecycle()
     val actions = LocalTrackActions.current
-    DetailScaffold(vm.name, onBack) {
+    DetailScaffold("All tracks", onBack) {
         val list = tracks ?: return@DetailScaffold Loading()
         LazyColumn(Modifier.fillMaxSize()) {
             item { PlayShuffleRow(list) }
-            if (albums.isNotEmpty()) {
-                item { Text("Albums", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(16.dp, 8.dp)) }
-                item {
-                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(albums, key = { it.album }) { a -> AlbumTile(a, Modifier.width(140.dp)) { onAlbum(a) } }
-                    }
-                }
-            }
-            item {
-                HorizontalDivider(Modifier.padding(top = 16.dp))
-                Text("Tracks", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(16.dp, 12.dp))
-            }
             itemsIndexed(list, key = { _, t -> t.id }) { i, t ->
                 TrackRow(t, onClick = { actions.play(list, i) }, isCurrent = t.id == currentId)
             }

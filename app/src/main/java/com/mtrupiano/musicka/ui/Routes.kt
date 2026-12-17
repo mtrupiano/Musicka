@@ -11,6 +11,7 @@ object Routes {
     const val NOW_PLAYING = "now_playing"
     const val ALBUM = "album/{album}/{albumArtist}"
     const val ARTIST = "artist/{name}"
+    const val ARTIST_TRACKS = "artist/{name}/tracks"
     const val FOLDER = "folder/{sourceId}/{folder}"
     const val PLAYLIST = "playlist/{id}"
 
@@ -19,6 +20,7 @@ object Routes {
 
     fun album(album: String, albumArtist: String) = "album/${enc(album)}/${enc(albumArtist)}"
     fun artist(name: String) = "artist/${enc(name)}"
+    fun artistTracks(name: String) = "artist/${enc(name)}/tracks"
     fun folder(sourceId: Long, folder: String) = "folder/$sourceId/${enc(folder)}"
     fun playlist(id: Long) = "playlist/$id"
 }

@@ -1,5 +1,6 @@
 package com.mtrupiano.musicka.ui
 
+import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
@@ -40,6 +41,7 @@ import com.mtrupiano.musicka.AppContainer
 import com.mtrupiano.musicka.data.db.TrackEntity
 import com.mtrupiano.musicka.ui.library.AlbumScreen
 import com.mtrupiano.musicka.ui.library.ArtistScreen
+import com.mtrupiano.musicka.ui.library.ArtistTracksScreen
 import com.mtrupiano.musicka.ui.library.FolderScreen
 import com.mtrupiano.musicka.ui.library.LibraryScreen
 import com.mtrupiano.musicka.ui.player.MiniPlayer
@@ -95,7 +97,15 @@ fun MusickaRoot(container: AppContainer) {
             }
 
             override fun openAlbum(album: String, albumArtist: String) = nav.navigate(Routes.album(album, albumArtist))
-            override fun openArtist(name: String) = nav.navigate(Routes.artist(name))
+
+            /** An artist whose tracks are all on one album opens as that album, unless it's already on screen. */
+            override fun openArtist(name: String) {
+                scope.launch {
+                    val album = container.library.onlyAlbumOf(name)
+                    val target = if (album != null && !nav.isShowingAlbum(album, name)) Routes.album(album, name) else Routes.artist(name)
+                    nav.navigate(target) { launchSingleTop = true }
+                }
+            }
         }
     }
 
@@ -145,7 +155,7 @@ fun MusickaRoot(container: AppContainer) {
                     LibraryScreen(
                         viewModel(factory = AppViewModels.Factory),
                         onAlbum = { a -> nav.navigate(Routes.album(a.album, a.albumArtist)) },
-                        onArtist = { nav.navigate(Routes.artist(it)) },
+                        onArtist = actions::openArtist,
                         onFolder = { f -> nav.navigate(Routes.folder(f.sourceId, f.folder)) },
                         onAddSources = { nav.navigateToTab(Routes.SOURCES) },
                     )
@@ -154,10 +164,13 @@ fun MusickaRoot(container: AppContainer) {
                 composable(Routes.ARTIST) {
                     ArtistScreen(
                         viewModel(factory = AppViewModels.Factory),
-                        playerState.nowPlaying?.mediaId,
+                        onAllTracks = { name -> nav.navigate(Routes.artistTracks(name)) },
                         onAlbum = { a -> nav.navigate(Routes.album(a.album, a.albumArtist)) },
                         onBack = { nav.popBackStack() },
                     )
+                }
+                composable(Routes.ARTIST_TRACKS) {
+                    ArtistTracksScreen(viewModel(factory = AppViewModels.Factory), playerState.nowPlaying?.mediaId, onBack = { nav.popBackStack() })
                 }
                 composable(Routes.FOLDER) { FolderScreen(viewModel(factory = AppViewModels.Factory), playerState.nowPlaying?.mediaId, onBack = { nav.popBackStack() }) }
                 composable(Routes.PLAYLISTS) {
@@ -191,6 +204,12 @@ fun MusickaRoot(container: AppContainer) {
             )
         }
     }
+}
+
+private fun NavHostController.isShowingAlbum(album: String, albumArtist: String): Boolean {
+    val entry = currentBackStackEntry?.takeIf { it.destination.route == Routes.ALBUM } ?: return false
+    fun arg(name: String) = Uri.decode(entry.arguments?.getString(name).orEmpty())
+    return arg("album") == album && arg("albumArtist") == albumArtist
 }
 
 private fun NavHostController.navigateToTab(route: String) {

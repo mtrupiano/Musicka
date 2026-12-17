@@ -74,7 +74,7 @@ fun PlaylistsScreen(vm: PlaylistsViewModel, onOpen: (Long) -> Unit) {
         val list = playlists
         when {
             list == null -> Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            list.isEmpty() -> EmptyState(Icons.AutoMirrored.Filled.QueueMusic, "No playlists", "Create one, or use “Add to playlist…” on any track.", Modifier.padding(padding))
+            list.isEmpty() -> EmptyState(Icons.AutoMirrored.Filled.QueueMusic, "No playlists", Modifier.padding(padding), "Create one, or use “Add to playlist…” on any track.")
             else -> {
                 val listState = rememberLazyListState()
                 FastScrollbar(rememberFastScrollTarget(listState), Modifier.fillMaxSize().padding(padding), { i -> list.getOrNull(i)?.let { sectionLetter(it.name) } }) {
@@ -137,7 +137,7 @@ fun PlaylistScreen(vm: PlaylistDetailViewModel, currentId: Long?, onBack: () -> 
         val list = tracks ?: return@DetailScaffold
         val plain = list.map { it.track }
         if (list.isEmpty()) {
-            EmptyState(Icons.AutoMirrored.Filled.QueueMusic, "Empty playlist", "Use “Add to playlist…” from any track's menu.")
+            EmptyState(Icons.AutoMirrored.Filled.QueueMusic, "Empty playlist", body = "Use “Add to playlist…” from any track's menu.")
             return@DetailScaffold
         }
         LazyColumn(Modifier.fillMaxSize()) {

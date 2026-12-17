@@ -115,6 +115,15 @@ interface TrackDao {
     @Query("SELECT * FROM tracks WHERE albumArtist = :artist OR artist = :artist ORDER BY year, album COLLATE NOCASE, discNumber, trackNumber")
     fun observeArtistTracks(artist: String): Flow<List<TrackEntity>>
 
+    /** The artist's album if it holds every track of theirs, or null if they have others, including as a guest. */
+    @Query(
+        """
+        SELECT CASE WHEN COUNT(DISTINCT albumArtist || char(1) || album) = 1 AND MIN(albumArtist) = :artist THEN MIN(album) END
+        FROM tracks WHERE albumArtist = :artist OR artist = :artist
+        """
+    )
+    suspend fun onlyAlbumOf(artist: String): String?
+
     @Query("SELECT * FROM tracks WHERE sourceId = :sourceId AND folder = :folder ORDER BY discNumber, trackNumber, fileName")
     fun observeFolderTracks(sourceId: Long, folder: String): Flow<List<TrackEntity>>
 

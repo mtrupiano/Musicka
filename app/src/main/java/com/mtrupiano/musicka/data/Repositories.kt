@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
+import androidx.core.net.toUri
 import androidx.room.withTransaction
 import com.mtrupiano.musicka.data.db.MusickaDatabase
 import com.mtrupiano.musicka.data.db.PlaylistEntity
@@ -39,6 +40,7 @@ class LibraryRepository(private val db: MusickaDatabase) {
     fun albumTracks(album: String, albumArtist: String) = tracks.observeAlbumTracks(album, albumArtist)
     fun artistAlbums(artist: String) = tracks.observeArtistAlbums(artist)
     fun artistTracks(artist: String) = tracks.observeArtistTracks(artist)
+    suspend fun onlyAlbumOf(artist: String) = tracks.onlyAlbumOf(artist)
     fun folderTracks(sourceId: Long, folder: String) = tracks.observeFolderTracks(sourceId, folder)
     fun search(query: String) = tracks.search(query)
     fun track(id: Long) = tracks.observe(id)
@@ -224,7 +226,7 @@ class SourceRepository(
     suspend fun remove(source: SourceEntity) = withContext(Dispatchers.IO) {
         if (source.type == SourceType.LOCAL_FOLDER) {
             runCatching {
-                context.contentResolver.releasePersistableUriPermission(Uri.parse(source.uri), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                context.contentResolver.releasePersistableUriPermission(source.uri.toUri(), Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
         }
         if (source.type == SourceType.SMB) {

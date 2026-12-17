@@ -86,10 +86,12 @@ class AlbumViewModel(c: AppContainer, handle: SavedStateHandle) : ViewModel() {
     val tracks = c.library.albumTracks(album, albumArtist).stateIn(this, null)
 }
 
-class ArtistViewModel(c: AppContainer, handle: SavedStateHandle) : ViewModel() {
+class ArtistViewModel(private val c: AppContainer, handle: SavedStateHandle) : ViewModel() {
     val name: String = Uri.decode(handle.get<String>("name").orEmpty())
-    val albums = c.library.artistAlbums(name).stateIn(this, emptyList())
+    val albums = c.library.artistAlbums(name).stateIn(this, null)
     val tracks = c.library.artistTracks(name).stateIn(this, null)
+    val albumGrid: StateFlow<Boolean> = c.settings.artistAlbumGrid
+    fun setAlbumGrid(grid: Boolean) = c.settings.setArtistAlbumGrid(grid)
 }
 
 class FolderViewModel(c: AppContainer, handle: SavedStateHandle) : ViewModel() {
