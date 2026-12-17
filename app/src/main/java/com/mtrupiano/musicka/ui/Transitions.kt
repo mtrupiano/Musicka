@@ -140,15 +140,15 @@ fun Modifier.expandsToAlbum(album: String, albumArtist: String): Modifier {
     return albumBounds(
         screen,
         AlbumBounds(album, albumArtist, screen.entry.id),
-        enter = fadeIn(tween(DURATION / 2)),
+        enter = fadeIn(tween(DURATION / 3)),
         exit = fadeOut(tween(DURATION / 2)),
         zIndex = 1f,
     ).background(MaterialTheme.colorScheme.background)
 }
 
 /**
- * Marks an album's screen as what its cover or row expands to. It stays opaque throughout, with the cover
- * fading over it, as fading both would let the screen behind show through.
+ * Marks an album's screen as what its cover or row expands to. It's opaque whenever the cover fading over
+ * it isn't, as otherwise the screen behind would show through.
  */
 @Composable
 fun Modifier.expandedFromAlbum(album: String, albumArtist: String): Modifier {
@@ -158,7 +158,8 @@ fun Modifier.expandedFromAlbum(album: String, albumArtist: String): Modifier {
         screen,
         AlbumBounds(album, albumArtist, origin),
         enter = EnterTransition.None,
-        exit = fadeOut(tween(1, delayMillis = DURATION - 1)),
+        // Once the cover is opaque, so that the part of the screen still showing below it goes too.
+        exit = fadeOut(tween(DURATION / 3, delayMillis = DURATION / 3)),
         zIndex = 0f,
     )
 }
@@ -181,6 +182,39 @@ private fun Modifier.albumBounds(
         resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(ContentScale.FillWidth, Alignment.TopCenter),
         zIndexInOverlay = zIndex,
         clipInOverlayDuringTransition = OverlayClip(RoundedCornerShape(12.dp)),
+    )
+}
+
+/** Identifies the artwork within what [AlbumBounds] does. */
+private data class AlbumArtBounds(val album: AlbumBounds)
+
+/** Marks the artwork of an album's cover or row, which moves to where its screen has it marked with [albumArtOf]. */
+@Composable
+fun Modifier.albumArt(album: String, albumArtist: String): Modifier {
+    val screen = LocalScreenScope.current ?: return this
+    return artBounds(screen, AlbumBounds(album, albumArtist, screen.entry.id))
+}
+
+/** Marks the artwork on an album's screen. */
+@Composable
+fun Modifier.albumArtOf(album: String, albumArtist: String): Modifier {
+    val screen = LocalScreenScope.current ?: return this
+    val origin = screen.entry.albumOrigin ?: return this
+    return artBounds(screen, AlbumBounds(album, albumArtist, origin))
+}
+
+/** The old artwork only goes once the new one, which may still be loading at first, has faded in. */
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun Modifier.artBounds(screen: ScreenScope, album: AlbumBounds): Modifier = with(screen.shared) {
+    sharedBounds(
+        rememberSharedContentState(AlbumArtBounds(album)),
+        screen.visibility,
+        enter = fadeIn(tween(DURATION / 3, delayMillis = DURATION / 3)),
+        exit = fadeOut(tween(DURATION / 3, delayMillis = DURATION * 2 / 3)),
+        boundsTransform = { _, _ -> tween(DURATION, easing = Emphasized) },
+        resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(ContentScale.Crop),
+        zIndexInOverlay = 2f,
     )
 }
 

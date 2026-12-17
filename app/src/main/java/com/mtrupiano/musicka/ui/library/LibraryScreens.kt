@@ -17,6 +17,8 @@ import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
@@ -33,6 +35,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -71,6 +74,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -79,6 +83,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -93,6 +99,9 @@ import com.mtrupiano.musicka.ui.ArtistViewModel
 import com.mtrupiano.musicka.ui.FolderViewModel
 import com.mtrupiano.musicka.ui.LibraryViewModel
 import com.mtrupiano.musicka.ui.LocalTrackActions
+import com.mtrupiano.musicka.ui.albumArt
+import com.mtrupiano.musicka.ui.albumArtOf
+import com.mtrupiano.musicka.ui.components.rememberCoverColors
 import com.mtrupiano.musicka.ui.expandedFromAlbum
 import com.mtrupiano.musicka.ui.expandsToAlbum
 import com.mtrupiano.musicka.ui.rememberLastNonNull
@@ -317,7 +326,7 @@ fun AlbumTile(
     onClick: () -> Unit,
 ) {
     Column(modifier.expandsToAlbum(album.album, album.albumArtist).clickable(onClick = onClick)) {
-        Artwork(album.artworkUri, Modifier.fillMaxWidth().aspectRatio(1f), corner = 12.dp, placeholder = Icons.Filled.Album)
+        Artwork(album.artworkUri, Modifier.fillMaxWidth().aspectRatio(1f).albumArt(album.album, album.albumArtist), corner = 12.dp, placeholder = Icons.Filled.Album)
         Spacer(Modifier.height(8.dp))
         Text(album.album, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(
@@ -419,42 +428,77 @@ fun PlayShuffleRow(tracks: List<TrackEntity>) {
 @Composable
 fun AlbumScreen(vm: AlbumViewModel, currentId: Long?, onBack: () -> Unit) {
     val tracks by vm.tracks.collectAsStateWithLifecycle()
+    // The same pick as AlbumSummary's, so the cover matches the one the album was opened from.
+    val cover = tracks?.mapNotNull { it.artworkUri }?.maxOrNull()
+    val colors = rememberCoverColors(cover)
+    val background = MaterialTheme.colorScheme.background
+    MaterialTheme(colors.scheme) {
+        Column(
+            Modifier.expandedFromAlbum(vm.album, vm.albumArtist)
+                .fillMaxSize()
+                .background(background)
+                .drawBehind { drawRect(Brush.verticalGradient(listOf(colors.tint, background), endY = ALBUM_TINT_HEIGHT.toPx())) },
+        ) {
+            AlbumHeader(vm.album, vm.albumArtist, tracks, cover, onBack)
+            tracks?.let { AlbumTracks(it, currentId) } ?: Loading()
+        }
+    }
+}
+
+/** Roughly down to the first track, so that the track list is on a plain background. */
+private val ALBUM_TINT_HEIGHT = 220.dp
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AlbumHeader(album: String, albumArtist: String, tracks: List<TrackEntity>?, cover: String?, onBack: () -> Unit) {
     val actions = LocalTrackActions.current
-    val expanded = Modifier.expandedFromAlbum(vm.album, vm.albumArtist).background(MaterialTheme.colorScheme.background)
-    DetailScaffold(vm.album, onBack, expanded, titleMaxLines = 2) {
-        val list = tracks ?: return@DetailScaffold Loading()
-        val multiDisc = list.mapNotNull { it.discNumber }.distinct().size > 1
-        LazyColumn(Modifier.fillMaxSize()) {
-            item {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        vm.albumArtist,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        // A long artist name gives way to the rest of the summary.
-                        modifier = Modifier.weight(1f, fill = false).clickable { actions.openArtist(vm.albumArtist) }.padding(vertical = 8.dp),
-                    )
-                    val year = list.firstNotNullOfOrNull { it.year }
-                    Text(
-                        listOfNotNull(year?.toString(), countOf(list.size, "track"), formatDuration(list.sumOf { it.durationMs })).joinToString("") { " · $it" },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                    )
+    Row(
+        Modifier.fillMaxWidth().windowInsetsPadding(TopAppBarDefaults.windowInsets).padding(start = 4.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+        Spacer(Modifier.width(4.dp))
+        Box(Modifier.size(72.dp).albumArtOf(album, albumArtist)) {
+            // Empty until it's known whether there is a cover, rather than flashing a placeholder.
+            if (tracks != null) Artwork(cover, Modifier.fillMaxSize(), placeholder = Icons.Filled.Album)
+        }
+        Column(Modifier.padding(start = 16.dp)) {
+            Text(album, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
+            Text(
+                albumArtist,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.clickable { actions.openArtist(albumArtist) }.padding(vertical = 2.dp),
+            )
+            Text(
+                tracks?.let { list ->
+                    listOfNotNull(list.firstNotNullOfOrNull { it.year }?.toString(), countOf(list.size, "track"), formatDuration(list.sumOf { it.durationMs })).joinToString(" · ")
+                }.orEmpty(),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AlbumTracks(list: List<TrackEntity>, currentId: Long?) {
+    val actions = LocalTrackActions.current
+    val multiDisc = list.mapNotNull { it.discNumber }.distinct().size > 1
+    LazyColumn(Modifier.fillMaxSize()) {
+        item { PlayShuffleRow(list) }
+        list.forEachIndexed { i, t ->
+            if (multiDisc && (i == 0 || list[i - 1].discNumber != t.discNumber)) {
+                item(key = "disc-${t.discNumber}") {
+                    Text("Disc ${t.discNumber ?: "?"}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp))
                 }
-                PlayShuffleRow(list)
             }
-            list.forEachIndexed { i, t ->
-                if (multiDisc && (i == 0 || list[i - 1].discNumber != t.discNumber)) {
-                    item(key = "disc-${t.discNumber}") {
-                        Text("Disc ${t.discNumber ?: "?"}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 4.dp))
-                    }
-                }
-                item(key = t.id) {
-                    TrackRow(t, onClick = { actions.play(list, i) }, showArtwork = false, leadingNumber = t.trackNumber ?: (i + 1), isCurrent = t.id == currentId, showAlbumLinks = false)
-                }
+            item(key = t.id) {
+                TrackRow(t, onClick = { actions.play(list, i) }, showArtwork = false, leadingNumber = t.trackNumber ?: (i + 1), isCurrent = t.id == currentId, showAlbumLinks = false)
             }
         }
     }
@@ -512,7 +556,7 @@ fun ArtistScreen(vm: ArtistViewModel, onAllTracks: (String) -> Unit, onAlbum: (A
                     ListItem(
                         headlineContent = { Text(a.album, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                         supportingContent = { Text(albumDetails(a)) },
-                        leadingContent = { Artwork(a.artworkUri, Modifier.size(56.dp), placeholder = Icons.Filled.Album) },
+                        leadingContent = { Artwork(a.artworkUri, Modifier.size(56.dp).albumArt(a.album, a.albumArtist), placeholder = Icons.Filled.Album) },
                         modifier = Modifier.expandsToAlbum(a.album, a.albumArtist).clickable { onAlbum(a) },
                     )
                 }
